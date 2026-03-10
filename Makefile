@@ -44,7 +44,7 @@ bake-all:
 	docker buildx bake
 
 bake-app:
-	docker buildx bake api sidecars
+	docker buildx bake api sidecars data
 
 
 # This target adds an entry to the /etc/hosts file to map lightning-playground.local

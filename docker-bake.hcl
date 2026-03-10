@@ -36,11 +36,17 @@ group "app-alpine" {
 group "api" {
 	targets = ["api-alpine", "api-scratch"]
 }
+
 group "sidecars" {
 	targets = ["sidecar-api", "sidecar-lnd", "sidecar-btcd"]
 }
+
+group "data" {
+  targets = ["dbt-runner", "prefect-agent"]
+}
+
 group "default" {
-	targets = ["api", "btcd", "lnd", "sidecars"]
+	targets = ["api", "btcd", "lnd", "sidecars", "data"]
 }
 
 
@@ -117,4 +123,17 @@ target "sidecar-btcd" {
   args = { TYPE_SIDECAR = "btcd" }
   inherits = ["common-app-args"]
   tags = ["LMare/lightning-playground-sidecar-btcd:${APP_VERSION}"]
+}
+
+
+target "prefect-agent" {
+  context = "./docker/prefect-agent/prefect"
+  dockerfile = "../Dockerfile"
+  tags = ["LMare/prefect-agent:${APP_VERSION}"]
+}
+
+target "dbt-runner" {
+  context = "./docker/dbt-runner/dbt"
+  dockerfile = "../Dockerfile"
+  tags = ["LMare/dbt-runner:${APP_VERSION}"]
 }
