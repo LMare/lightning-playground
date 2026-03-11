@@ -7,7 +7,7 @@
 
 
 
-Personnal projet as playground to discover and improve skill on  :
+Personnal projet as playground to discover and improve skill on technical aspect :
 
 Stack :
   - Golang
@@ -31,6 +31,36 @@ TODO :
   - Define NetworkPolicies to restrict communication paths (ingress ↔ api ↔ LND ↔ btcd) ?
   - infra as code (Terraform + kubernetes with Kind) ?
   - LLM
+
+-------------------------------------------------------------------------------------------
+Working in progress : 
+
+StatefulSet: duckdb
+  - [] container: duckdb-sql-server : execute and return des SQL request on the warehouse.duckdb
+  - [] container: duckdb-elt-service : mini server for the 
+      * [] load 
+      * [] incrémental merge
+      * [] dbt
+  - [] volume: warehouse.duckdb
+
+StatefulSet: [X] minio (helm)
+
+StatefulSet: [X] postges (helm)
+
+Deployment: prefect-agent
+  - orchestrate flow
+       - [] export posgres to minio : format parquet
+       - [] trigger duckdb-elt-service : load
+       - [] trigger duckdb-elt-service : incremental merge
+       - [] trigger duckdb-elt-service : dbt
+
+Deployment: [] Dashboard backend  : go app that call duckdb-sql-server to return analytics data
+Deployment: [] Dashboard frontend : with React
+
+Deployment: api (lightning)
+  - [] trace event in posgres to have data for the process   
+
+
 
 
 ---------------------------------------------------------------------------------------------
@@ -67,13 +97,13 @@ The api serves the web interface itself (no separate frontend service). Its app 
 kubectl delete deploy/frontend svc/frontend ingress/frontend-ingress -n lightning-playground
 ```
 
-**Upgrading an existing Kubernetes cluster (one time, NATS):** the SSE notifications go through a NATS server (`kubernetes/manifests/nats/`, deployed with the manifests, not with Helm). Earlier attempts installed a Helm release named `nats`, in the `lightning-playground` namespace and in `nats-lab`. `kubectl apply -R` does not remove them. If they exist, run once, before `make deploy` (the commands delete resources):
+**Upgrading an existing Kubernetes cluster (one time, NATS):** the SSE notifications go through a NATS server (`kubernetes/manifests/nats/`, deployed with the manifests, not with Helm). Earlier attempts installed a Helm release named `nats`, in the `lightning-playground` namespace and in `nats-lab`. `kubectl apply -R` does not remove them. If they exist, run once, before `make deploy-lightning-playground` (the commands delete resources):
 ```bash
 helm uninstall nats -n lightning-playground
 helm uninstall nats -n nats-lab
 kubectl delete ns nats-lab
 ```
-Then load the NATS image in kind and redeploy: `make load-images` and `make deploy`.
+Then load the NATS image in kind and redeploy: `make load-images` and `make deploy-lightning-playground`.
 
 **Upgrading an existing Kubernetes cluster (one time, `backend` renamed to `api`):** the deployment, service, service account, ServiceMonitor and Grafana dashboard ConfigMap were renamed. `kubectl apply -R` does not delete them, so the old `backend` pod would keep running next to `api` and Prometheus would scrape both. Run once:
 ```bash
@@ -85,7 +115,7 @@ Then rebuild and load the images under their new names (`lightning-playground-ap
 ```bash
 docker buildx bake api sidecars
 make load-images
-make deploy
+make deploy-lightning-playground
 ```
 If your local `.env` still sets `BACKEND_PORT`, `BACKEND_OPS_PORT` or `BACKEND_URL`, rename them to `API_PORT` and `API_OPS_PORT` (`BACKEND_URL` no longer exists). The old keys are silently ignored and the defaults (8080, 9090) are used.
 
