@@ -42,7 +42,7 @@ group "sidecars" {
 }
 
 group "data" {
-  targets = ["duckdb-elt-service"]
+  targets = ["duckdb-elt-service", "prefect-flows"]
 }
 
 group "default" {
@@ -136,4 +136,10 @@ target "duckdb-elt-service" {
   context = "./docker/duckdb-elt-service"
   dockerfile = "Dockerfile"
   tags = ["LMare/duckdb-elt-service:${APP_VERSION}"]
+}
+
+target "prefect-flows" {
+  context = "./docker/prefect-flows"
+  dockerfile = "Dockerfile"
+  tags = ["LMare/prefect-flows:${APP_VERSION}"]
 }
