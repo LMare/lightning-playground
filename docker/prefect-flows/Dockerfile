@@ -1,30 +1,17 @@
+# Image of the Prefect flow runs: Prefect, the Python deps, prefect.yaml and the flow code.
+# It is also used as the Prefect CLI by `make deploy-flows` and `make run-flow`.
+#
+# Single stage on purpose: compiled wheels (pandas, pyarrow) only work with the Python version
+# that installed them. Keep the Prefect version equal to the server one (and to the worker image
+# in kubernetes/manifests/prefect-worker/).
+FROM prefecthq/prefect:3.6.22-python3.11
 
-FROM python:3.11-slim AS builder
+WORKDIR /opt/prefect
 
-# Install system deps (libpq-dev for psycopg, build-essential for pip)
-RUN apt-get update \
- && apt-get install -y build-essential libpq-dev \
- && rm -rf /var/lib/apt/lists/*
-
-# Install Python deps in a custom folder
 COPY requirements.txt ./
-RUN pip install --target=/custom-packages -r requirements.txt --no-cache-dir
+RUN pip install --no-cache-dir -r requirements.txt
 
-FROM prefecthq/prefect:3-latest
-
-# Copier les dépendances Python sans écraser /usr/local
-COPY --from=builder /custom-packages /opt/prefect/custom-packages
-
-# Copier ton code Prefect (flows et prefect.yaml)
-COPY flows/ /opt/prefect/flows/
-
-# Ajouter le dossier custom au PYTHONPATH
-ENV PYTHONPATH=/opt/prefect/custom-packages:$PYTHONPATH
-
-# TODO : retester sans forcer PREFECT_API_URL
-ENV PREFECT_API_URL=http://prefect-server.data.svc.cluster.local:4200/api
-
-# Entrypoint pour forcer PREFECT_API_URL
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
-ENTRYPOINT ["/entrypoint.sh"]
+# No PREFECT_API_URL and no ENTRYPOINT here: the worker injects the API URL into each job pod,
+# and the entrypoint of the base image is kept.
+COPY prefect.yaml ./
+COPY flows/ ./flows/

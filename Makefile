@@ -1,5 +1,31 @@
 CLUSTER = lightning-playground
 
+# Local port used to reach the Prefect server of the cluster through a temporary port-forward
+PREFECT_PORT ?= 4200
+PREFECT_LOCAL_API = http://127.0.0.1:$(PREFECT_PORT)/api
+
+# Shell prelude: wait for the Prefect server, open a port-forward, wait until the API answers,
+# and close the port-forward when the recipe ends (success, failure or Ctrl-C).
+# It must be in the same shell line as the commands that need the API.
+PREFECT_PORT_FORWARD = \
+	if curl -s --max-time 2 -o /dev/null $(PREFECT_LOCAL_API)/health; then \
+		echo "port $(PREFECT_PORT) is already in use: stop what listens on it or set PREFECT_PORT"; exit 1; \
+	fi; \
+	kubectl rollout status deployment/prefect-server -n data --timeout=300s || exit 1; \
+	kubectl port-forward svc/prefect-server $(PREFECT_PORT):4200 -n data >/dev/null & PF_PID=$$!; \
+	trap 'kill $$PF_PID 2>/dev/null' EXIT; trap 'exit 130' INT TERM; \
+	TRIES=0; \
+	until curl -sf --max-time 2 -o /dev/null $(PREFECT_LOCAL_API)/health; do \
+		TRIES=$$((TRIES+1)); \
+		if [ $$TRIES -ge 60 ] || ! kill -0 $$PF_PID 2>/dev/null; then \
+			echo "Prefect API not reachable on $(PREFECT_LOCAL_API)"; exit 1; \
+		fi; \
+		sleep 1; \
+	done
+
+# Prefect CLI taken from the flow image: same Prefect version, deps and code as the flow runs
+PREFECT_CLI = docker run --rm --network host --pull never -e PREFECT_API_URL=$(PREFECT_LOCAL_API)
+
 # Load the Docker images into the kind cluster
 load-images:
 	@VERSION=$$(cat version.txt); \
@@ -64,7 +90,7 @@ add-in-hosts:
 		echo "done"; \
 	fi
 
-all: check-deps bake-all create-cluster load-images deploy-postgres deploy-manifests deploy-minio deploy-prefect add-in-hosts create-monitoring-cluster
+all: check-deps bake-all create-cluster load-images deploy-postgres deploy-manifests deploy-minio deploy-prefect deploy-flows add-in-hosts create-monitoring-cluster
 refresh-new-version: bump-version bake-app load-images deploy-manifests
 
 check-deps:
@@ -73,7 +99,7 @@ check-deps:
 	command -v kubectl >/dev/null 2>&1 || { echo "kubectl is missing"; exit 1; } && \
 	docker buildx version >/dev/null 2>&1 || { echo "docker buildx is missing"; exit 1; } && \
 	helm version >/dev/null 2>&1 || { echo "helm is missing"; exit 1; } && \
-	prefect version >/dev/null 2>&1 || { echo "prefect CLI is missing"; exit 1; } && \
+	command -v curl >/dev/null 2>&1 || { echo "curl is missing"; exit 1; } && \
 	echo "All dependencies are installed."
 
 # Increment the version number in all relevant files or set it to a specific value if provided
@@ -118,21 +144,32 @@ deploy-prefect:
 	helm repo add prefect https://prefecthq.github.io/prefect-helm
 	helm repo update
 	helm upgrade --install prefect-server prefect/prefect-server -n data
-	
-	# the prefect agent is deployed with the kubernetes manifests
+	# the prefect worker is deployed with the kubernetes manifests, the flows with deploy-flows
 
-	# deploy the flows to the prefect server
-	kubectl port-forward svc/prefect-server 4200:4200 -n data &
-	prefect config set PREFECT_API_URL="http://localhost:4200/api"
-	@VERSION=$$(cat version.txt); \
-	cd docker/prefect-flows; \
-	sed "s/VERSION/$$VERSION/g" baseJobTemplate.json > base_job_template_rendered.json; \
-	prefect work-pool create --type kubernetes mon-pool-k8s --overwrite \
-	  --base-job-template base_job_template_rendered.json; \
-	prefect worker start --pool mon-pool-k8s
-	#prefect deploy
+# Register the work pool and the deployments of prefect.yaml in the Prefect server (one shot,
+# idempotent). Needs the flow image of the current version (bake-app, then load-images for the runs).
+# The passwords are read from the cluster Secrets and passed by name, so they are never printed.
+# --overwrite resets the work pool to the default Kubernetes base job template.
+deploy-flows:
+	@IMAGE=LMare/prefect-flows:$$(cat version.txt); \
+	docker image inspect $$IMAGE >/dev/null 2>&1 || { echo "image $$IMAGE not found: run 'make bake-app load-images'"; exit 1; }; \
+	export PG_PASSWORD="$$(kubectl get secret postgres-postgresql -n lightning-playground -o jsonpath='{.data.password}' | base64 -d)"; \
+	export MINIO_ACCESS_KEY="$$(kubectl get secret minio -n data -o jsonpath='{.data.rootUser}' | base64 -d)"; \
+	export MINIO_SECRET_KEY="$$(kubectl get secret minio -n data -o jsonpath='{.data.rootPassword}' | base64 -d)"; \
+	if [ -z "$$PG_PASSWORD" ] || [ -z "$$MINIO_ACCESS_KEY" ] || [ -z "$$MINIO_SECRET_KEY" ]; then \
+		echo "missing value in Secret postgres-postgresql (ns lightning-playground) or minio (ns data)"; exit 1; \
+	fi; \
+	$(PREFECT_PORT_FORWARD); \
+	$(PREFECT_CLI) -e PG_PASSWORD -e MINIO_ACCESS_KEY -e MINIO_SECRET_KEY $$IMAGE \
+		sh -c 'prefect work-pool create --type kubernetes mon-pool-k8s --overwrite && prefect --no-prompt deploy --all'
+
+# Create a flow run of the deployment; the worker in the cluster executes it
+run-flow:
+	@IMAGE=LMare/prefect-flows:$$(cat version.txt); \
+	$(PREFECT_PORT_FORWARD); \
+	$(PREFECT_CLI) $$IMAGE prefect deployment run elt_master_flow/simnet
 
 
-.PHONY: load-images create-cluster delete-cluster deploy-manifests add-in-hosts all check-deps 
+.PHONY: load-images create-cluster delete-cluster deploy-manifests add-in-hosts all check-deps \
 	bake-all bake-app bump-version refresh-new-version deploy-monitoring-stack deploy-postgres deploy-minio \
-	deploy-prefect
+	deploy-prefect deploy-flows run-flow

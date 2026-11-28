@@ -5,5 +5,5 @@ cover.out
 kubernetes/helm/monitoring/charts/
 *.test
 
-docker/prefect-flows/base_job_template_rendered.json
+docker/prefect-flows/.venv/
 docker/prefect-flows/flows/__pycache__/

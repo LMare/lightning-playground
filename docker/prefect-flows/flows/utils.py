@@ -1,5 +1,6 @@
 from minio import Minio
 import io
+from pathlib import Path
 import psycopg
 
 from flows import config as cfg
@@ -13,11 +14,14 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 
+# tables.yaml sits next to this module: do not resolve it against the working directory
+TABLES_CONFIG_PATH = Path(__file__).parent / "tables.yaml"
+
 # read the tables config from yaml
 def read_tables_config():
-    return read_yaml_file("tables.yaml")["tables"]
+    return read_yaml_file(TABLES_CONFIG_PATH)["tables"]
 
-def read_yaml_file(path: str):
+def read_yaml_file(path: str | Path):
     with open(path, "r") as f:
         return yaml.safe_load(f)
 

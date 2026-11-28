@@ -1,6 +1,6 @@
 minio
 requests
-psycopg
+psycopg[binary]
 pandas
 pyarrow
 pyyaml

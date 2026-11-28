@@ -206,14 +206,14 @@ StatefulSet: [X] minio (helm)
 
 StatefulSet: [X] postges (helm)
 
-Deployment: prefect-agent
+Deployment: prefect-worker
   - [X] prefect-server : orchestrate flow 
-  - [X] prefect-agent  : client that call the server in loop and then create ephemeral pod to execute the flow
+  - [X] prefect-worker : client that call the server in loop and then create ephemeral pod to execute the flow
   - [] flow
        - [X] export posgres to minio : format parquet
        - [X] trigger duckdb-elt-service : load
        - [X] trigger duckdb-elt-service : dbt
-  - [] load the flow in the server
+  - [X] load the flow in the server : `make deploy-flows`, then `make run-flow`
 
 Deployment: [] Dashboard backend  : go app that call duckdb-sql-server to return analytics data
 Deployment: [] Dashboard frontend : with React

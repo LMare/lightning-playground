@@ -126,12 +126,6 @@ target "sidecar-btcd" {
 }
 
 
-target "prefect-agent" {
-  context = "./docker/prefect-agent/prefect"
-  dockerfile = "../Dockerfile"
-  tags = ["LMare/prefect-agent:${APP_VERSION}"]
-}
-
 target "duckdb-elt-service" {
   context = "./docker/duckdb-elt-service"
   dockerfile = "Dockerfile"
