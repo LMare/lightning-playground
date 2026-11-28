@@ -33,7 +33,7 @@ type Page struct {
 }
 
 // RenderPage executes the template `name` of tmpl with data. HTMX navigation (not a history
-// restore) gets the body only; otherwise the body is wrapped in layout.gohtml.
+// restore) gets the body only; otherwise the body is wrapped in layout.gohtml, with a new tab id.
 func RenderPage(w http.ResponseWriter, r *http.Request, page Page, tmpl *template.Template, name string, data any) {
 	var body bytes.Buffer
 	if err := tmpl.ExecuteTemplate(&body, name, data); err != nil {
@@ -56,6 +56,7 @@ func RenderPage(w http.ResponseWriter, r *http.Request, page Page, tmpl *templat
 		"Title":      page.Title,
 		"ActivePage": page.ActivePage,
 		"Content":    template.HTML(body.String()),
+		"TabID":      common.NewAudienceID(),
 	}); err != nil {
 		log.Printf("[ERROR] rendering layout for %s: %v", name, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)

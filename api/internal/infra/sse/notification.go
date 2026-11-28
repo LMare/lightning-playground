@@ -1,0 +1,39 @@
+package sse
+
+// AudienceKind says how wide a notification is sent.
+type AudienceKind string
+
+const (
+	AudienceAll     AudienceKind = "all"     // every client
+	AudienceSession AudienceKind = "session" // every tab of one browser
+	AudienceTab     AudienceKind = "tab"     // one tab of one browser
+)
+
+// Audience designates the clients a notification is for. A tab is always qualified by its session.
+type Audience struct {
+	Kind AudienceKind `json:"kind"`
+	SID  string       `json:"sid,omitempty"`
+	Tab  string       `json:"tab,omitempty"`
+}
+
+// includes tells whether the client (sid, tab) belongs to the audience. An unknown kind or a
+// missing id matches nobody.
+func (a Audience) includes(sid, tab string) bool {
+	switch a.Kind {
+	case AudienceAll:
+		return true
+	case AudienceSession:
+		return a.SID != "" && a.SID == sid
+	case AudienceTab:
+		return a.SID != "" && a.Tab != "" && a.SID == sid && a.Tab == tab
+	default:
+		return false
+	}
+}
+
+// Notification is one SSE event and the audience it is for.
+type Notification struct {
+	Audience Audience `json:"audience"`
+	Event    string   `json:"event"` // SSE event name
+	Data     string   `json:"data"`  // already encoded
+}

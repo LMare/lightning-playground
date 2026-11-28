@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/Lmare/lightning-playground/api/internal/infra/http/common"
 	"github.com/Lmare/lightning-playground/api/internal/infra/http/web"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -62,7 +63,8 @@ type Routers struct {
 
 func InitRouters(handlers *handlers) Routers {
 	m := newMetrics()
-	return Routers{App: initAppRouter(handlers, m), Ops: initOpsRouter(handlers, m)}
+	// every app route gets a browser session id, not the ops ones
+	return Routers{App: common.WithSession(initAppRouter(handlers, m)), Ops: initOpsRouter(handlers, m)}
 }
 
 func initOpsRouter(handlers *handlers, m *metrics) http.Handler {

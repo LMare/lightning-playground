@@ -14,31 +14,35 @@
 	<script src="/asset/js/generic.js"></script>
 	<link href="/asset/css/generic.css" rel="stylesheet" />
 </head>
-<body class="bg-base-200 min-h-screen flex flex-col items-center p-6">
+<body class="bg-base-200 min-h-screen flex flex-col items-center p-6" hx-headers='{"X-Tab-ID": "{{ .TabID }}"}'>
 
-	<header class="flex flex-col items-center w-full">
-		<!-- Toaster container -->
-		<div class="fixed top-4 right-4 z-50 max-w-sm w-full">
-			 <div id="toaster"></div>
-		</div>
+	<!-- TODO : mettre dans le toaster ? -->
+	<!-- Outside hx-history-elt: back/forward must keep the stream, whose tab id is the one of hx-headers -->
+	<div hx-ext="sse" sse-connect="/api/v1/stream-event?tab={{ .TabID }}">
+	  <div sse-swap="message"></div>
+	  <div sse-swap="error"></div>
+	</div>
 
-		<!-- TODO : mettre dans le toaster ? -->
-		<div hx-ext="sse" sse-connect="/api/v1/stream-event" >
-		  <div sse-swap="message"></div>
-		  <div sse-swap="error"></div>
-		</div>
-
-		<h1 class="text-3xl font-bold mb-6">Lightning Playground</h1>
-
-		<div class="navbar bg-base-100 rounded-box" >
-			<div class="navbar-center hidden lg:flex">
-				{{ template "menu" . }}
+	<!-- Only this part is saved and restored by the htmx history -->
+	<div hx-history-elt class="flex flex-col items-center w-full flex-1">
+		<header class="flex flex-col items-center w-full">
+			<!-- Toaster container -->
+			<div class="fixed top-4 right-4 z-50 max-w-sm w-full">
+				 <div id="toaster"></div>
 			</div>
-		</div>
-	</header>
 
-	<div id="result" class="overflow-y-auto w-full flex-1">
-		{{ .Content }}
+			<h1 class="text-3xl font-bold mb-6">Lightning Playground</h1>
+
+			<div class="navbar bg-base-100 rounded-box" >
+				<div class="navbar-center hidden lg:flex">
+					{{ template "menu" . }}
+				</div>
+			</div>
+		</header>
+
+		<div id="result" class="overflow-y-auto w-full flex-1">
+			{{ .Content }}
+		</div>
 	</div>
 
 	<!-- Footer -->

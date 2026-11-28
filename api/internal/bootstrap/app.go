@@ -68,24 +68,24 @@ func InitFactories() *Factories {
 	}
 }
 
-// InitServices wires the application layer and LND services.
-func InitServices(r *Repositories, f *Factories, conf *config.Config) *services {
+// InitServices wires the application layer and LND services; notifications go out on bus.
+func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Config) *services {
 	lnd := lnd.NewGateway(f.GrpcClientFactory, lnd.NewConfigConnectionResolver(conf))
 	return &services{
 		user:    userapp.NewUserService(r.User),
 		node:    lightningapp.NewNodeService(r.Node, lnd, lnd),
-		channel: lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier()),
+		channel: lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus)),
 	}
 }
 
-// InitHandlers builds HTTP adapters.
-func InitHandlers(s *services, conf *config.Config) *handlers {
+// InitHandlers builds HTTP adapters; hub holds the SSE clients of the stream route.
+func InitHandlers(s *services, hub *sse.Hub, conf *config.Config) *handlers {
 	return &handlers{
 		user:        userhttp.NewHandler(s.user),
 		lightning:   lightninghttp.NewHandler(s.node, s.channel),
 		probe:       common.NewProbeHandler(),
 		version:     common.NewVersionHandler(conf.Version),
-		streamEvent: common.NewStreamHandler(),
+		streamEvent: common.NewStreamHandler(hub),
 		web:         web.NewHandler(),
 	}
 }
@@ -98,7 +98,8 @@ func InitApp(cfg *config.Config) (*sql.DB, Routers, error) {
 	}
 	repos := InitRepositories(db, cfg)
 	factories := InitFactories()
-	services := InitServices(repos, factories, cfg)
-	handlers := InitHandlers(services, cfg)
+	hub := sse.NewHub()
+	services := InitServices(repos, factories, sse.NewLocalBus(hub), cfg)
+	handlers := InitHandlers(services, hub, cfg)
 	return db, InitRouters(handlers), nil
 }

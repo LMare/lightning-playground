@@ -5,6 +5,7 @@ import (
 
 	config "github.com/Lmare/lightning-playground"
 	"github.com/Lmare/lightning-playground/api/internal/bootstrap"
+	"github.com/Lmare/lightning-playground/api/internal/infra/sse"
 )
 
 // TestHarness holds components for testing the application, such as the router and mock repositories.
@@ -14,6 +15,7 @@ type TestHarness struct {
 	MockUserRepo *MockUserRepository
 	MockNodeRepo *MockNodeRepository
 	GrpcFactory  *GrpcClientFactoryMock
+	Bus          sse.Bus // in-process bus of the app, delivering to the SSE clients of Router
 }
 
 // NewTestHarness initializes the test harness with default mock implementations.
@@ -44,8 +46,11 @@ func NewTestHarness() *TestHarness {
 		GrpcClientFactory: grpcClientFactoryMock,
 	}
 
-	services := bootstrap.InitServices(repos, factories, cfg)
-	handlers := bootstrap.InitHandlers(services, cfg)
+	hub := sse.NewHub()
+	bus := sse.NewLocalBus(hub)
+
+	services := bootstrap.InitServices(repos, factories, bus, cfg)
+	handlers := bootstrap.InitHandlers(services, hub, cfg)
 	routers := bootstrap.InitRouters(handlers)
 
 	return &TestHarness{
@@ -54,5 +59,6 @@ func NewTestHarness() *TestHarness {
 		MockUserRepo: mockuserRepo,
 		MockNodeRepo: mockNodeRepo,
 		GrpcFactory:  grpcClientFactoryMock,
+		Bus:          bus,
 	}
 }
