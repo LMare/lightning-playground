@@ -46,10 +46,51 @@ func withID(id string) func(*html.Node) bool {
 	}
 }
 
+// commaList splits a comma separated attribute value.
+func commaList(value string) []string {
+	var items []string
+	for _, item := range strings.Split(value, ",") {
+		items = append(items, strings.TrimSpace(item))
+	}
+	return items
+}
+
+// assertNotificationArea checks the single place where notifications stack: fed by the stream
+// (and by the out-of-band answers, by its id), announced, and never part of the history.
+func assertNotificationArea(t *testing.T, doc, history *html.Node) {
+	t.Helper()
+	areas := elementsWhere(doc, withID("notifications"))
+	require.Len(t, areas, 1, "exactly one #notifications")
+	area := areas[0]
+
+	live, _ := attribute(area, "aria-live")
+	assert.Equal(t, "polite", live)
+	name, _ := attribute(area, "aria-label")
+	if labelledBy, ok := attribute(area, "aria-labelledby"); ok {
+		for _, label := range elementsWhere(doc, withID(labelledBy)) {
+			name += textOf(label)
+		}
+	}
+	assert.NotEmpty(t, strings.TrimSpace(name), "#notifications has an accessible name")
+
+	swap, _ := attribute(area, "hx-swap")
+	assert.Equal(t, "beforeend", swap, "notifications stack")
+	events, _ := attribute(area, "sse-swap")
+	assert.Subset(t, commaList(events), []string{"message", "error"}, "the events sent by the server")
+
+	inStream := 0
+	for _, stream := range elementsWhere(doc, withAttribute("sse-connect")) {
+		inStream += len(elementsWhere(stream, withID("notifications")))
+	}
+	assert.Equal(t, 1, inStream, "#notifications must be inside the sse-connect element")
+	assert.Empty(t, elementsWhere(history, withID("notifications")), "no notification may enter the history cache")
+}
+
 // htmx saves and restores only the inside of the hx-history-elt element (<body> when none is
 // declared), history cache shared by all tabs. The stream and its tab id must stay out of it, else
 // back/forward would connect the stream with another tab id than the one of <body hx-headers> and
-// the tab would silently stop receiving its notifications. The menu and the page must stay in it.
+// the tab would silently stop receiving its notifications. The notifications stay out of it too.
+// The menu and the page must stay in it.
 func TestTab_StreamAndTabIDAreOutsideTheHtmxHistory(t *testing.T) {
 	h := testsupport.NewTestHarness()
 
@@ -79,6 +120,7 @@ func TestTab_StreamAndTabIDAreOutsideTheHtmxHistory(t *testing.T) {
 			for _, id := range []string{"menu", "result"} {
 				assert.NotEmpty(t, elementsWhere(history, withID(id)), "#%s must be restored by the history", id)
 			}
+			assertNotificationArea(t, doc, history)
 		})
 	}
 }
