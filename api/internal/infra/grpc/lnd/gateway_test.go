@@ -9,6 +9,7 @@ import (
 
 	config "github.com/Lmare/lightning-playground"
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
+	peersrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/peersrpc"
 	routerrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/routerrpc"
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/domain"
 	lnd "github.com/Lmare/lightning-playground/api/internal/infra/grpc/lnd"
@@ -94,11 +95,35 @@ func TestOpenChannel(t *testing.T) {
 
 func TestUpdateAppearance(t *testing.T) {
 	gw, factory := newGateway()
-	factory.Lightning.On("SetAlias", mock.Anything, &lnrpc.SetAliasRequest{Alias: "bob"}).Return(&lnrpc.SetAliasResponse{}, nil)
-	factory.Lightning.On("SetColor", mock.Anything, &lnrpc.SetColorRequest{Color: "#000000"}).Return(&lnrpc.SetColorResponse{}, nil)
+	var sent []*peersrpc.NodeAnnouncementUpdateRequest
+	factory.Peers.On("UpdateNodeAnnouncement", mock.Anything, mock.Anything).
+		Run(func(args mock.Arguments) {
+			sent = append(sent, args.Get(1).(*peersrpc.NodeAnnouncementUpdateRequest))
+		}).
+		Return(&peersrpc.NodeAnnouncementUpdateResponse{}, nil)
 
 	assert.NoError(t, gw.UpdateAppearance(context.Background(), "lnd-0", "bob", "#000000"))
-	factory.Lightning.AssertExpectations(t)
+
+	// one atomic update, which touches neither the features nor the addresses
+	if assert.Len(t, sent, 1) {
+		assert.Equal(t, "bob", sent[0].GetAlias())
+		assert.Equal(t, "#000000", sent[0].GetColor())
+		assert.Empty(t, sent[0].GetFeatureUpdates())
+		assert.Empty(t, sent[0].GetAddressUpdates())
+	}
+	if assert.NotEmpty(t, factory.Connections) {
+		assert.Equal(t, "lnd-0.lnd.test:10009", factory.Connections[0].Address)
+	}
+}
+
+func TestUpdateAppearance_FactoryError(t *testing.T) {
+	gw, factory := newGateway()
+	factory.Err = errors.New("cannot dial")
+
+	err := gw.UpdateAppearance(context.Background(), "lnd-0", "bob", "#000000")
+
+	assert.Error(t, err)
+	factory.Peers.AssertNotCalled(t, "UpdateNodeAnnouncement", mock.Anything, mock.Anything)
 }
 
 func TestCreateInvoice(t *testing.T) {

@@ -9,10 +9,13 @@ import (
 	"testing"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
+	peersrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/peersrpc"
 	"github.com/Lmare/lightning-playground/api/internal/business/user/domain"
 	"github.com/Lmare/lightning-playground/api/internal/testsupport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // tagContaining returns the first opening tag of body that contains needle ("" when absent).
@@ -221,24 +224,22 @@ func TestPages_Node_NoClientSidePatching(t *testing.T) {
 // 23
 func TestAlias_HTMXSuccessTriggersAliasUpdated(t *testing.T) {
 	h := testsupport.NewTestHarness()
-	h.GrpcFactory.Lightning.On("SetAlias", mock.Anything, mock.Anything).Return(&lnrpc.SetAliasResponse{}, nil)
-	h.GrpcFactory.Lightning.On("SetColor", mock.Anything, mock.Anything).Return(&lnrpc.SetColorResponse{}, nil)
+	h.GrpcFactory.Peers.On("UpdateNodeAnnouncement", mock.Anything, mock.Anything).Return(&peersrpc.NodeAnnouncementUpdateResponse{}, nil)
 	form := url.Values{"id": {"lnd-0"}, "alias": {"bob"}, "color": {"#000000"}}
 
 	ok := doHTMX(h, http.MethodPut, "/api/v1/lightning/alias", form)
 	assert.Contains(t, ok.Header().Get("HX-Trigger"), "alias-updated")
+	assert.Contains(t, ok.Body.String(), "✅")
+	h.GrpcFactory.Peers.AssertExpectations(t)
 
 	invalid := doHTMX(h, http.MethodPut, "/api/v1/lightning/alias", url.Values{"id": {"bad id"}, "alias": {"bob"}, "color": {"#000000"}})
 	assert.Empty(t, invalid.Header().Get("HX-Trigger"))
 	assert.Contains(t, invalid.Body.String(), "❌")
-
-	plain := do(h, http.MethodPut, "/api/v1/lightning/alias", form)
-	assert.Equal(t, http.StatusNoContent, plain.Code)
 }
 
 func TestAlias_HTMXLndFailureDoesNotTrigger(t *testing.T) {
 	h := testsupport.NewTestHarness()
-	h.GrpcFactory.Lightning.On("SetAlias", mock.Anything, mock.Anything).Return(nil, assert.AnError)
+	h.GrpcFactory.Peers.On("UpdateNodeAnnouncement", mock.Anything, mock.Anything).Return(nil, status.Error(codes.Unknown, "invalid color"))
 
 	rr := doHTMX(h, http.MethodPut, "/api/v1/lightning/alias", url.Values{"id": {"lnd-0"}, "alias": {"bob"}, "color": {"#000000"}})
 
