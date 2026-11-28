@@ -21,7 +21,7 @@
 	<div hx-ext="sse" sse-connect="/api/v1/stream-event?tab={{ .TabID }}">
 		<!-- Every notification stacks here: the stream events and the out-of-band answers -->
 		<div id="notifications" sse-swap="message,error" hx-swap="beforeend"
-			aria-live="polite" aria-label="Notifications"
+			role="log" aria-live="polite" aria-label="Notifications"
 			class="pointer-events-none fixed top-2 right-2 z-50 flex max-h-[calc(100vh-1rem)] w-[calc(100%-1rem)] max-w-[25rem] flex-col gap-2 overflow-y-auto p-2"></div>
 	</div>
 
