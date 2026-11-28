@@ -173,8 +173,8 @@ docker stop lightning-playground-control-plane
 
 
 Steps :
- 1. Add new pair with the URI of other nodes
- 2. Create channels between pairs.
+ 1. Connect a peer with the URI of another node: "Connect peer" button next to the channel list.
+ 2. Create channels with a peer: "New channel" button next to the channel list.
     After creating the channel to pass it in `active` state, generate some blocs with :
 ```bash
 # Docker compose
@@ -188,7 +188,7 @@ kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 1
      cooperatively by default, or by force (the funds then stay locked for the CSV delay).
      A closing channel only completes once blocks are mined, as above.
   6. Check the balance of a node in the "Balance" section: on-chain confirmed, unconfirmed and total, then the channel balances (local, remote, pending open, in-flight HTLCs). Each amount in sat also shows an approximate BTC value (2 decimals).
-     The balance is refreshed when a node is selected, after a channel is closed, or with the ↻ button. The wallet must be unlocked.
+     The balance is refreshed when a node is selected, after a channel is opened or closed, or with the ↻ button. The wallet must be unlocked.
 
 ### Adding lnd node (increase de replicas number)
 ```bash

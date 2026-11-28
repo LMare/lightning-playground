@@ -123,8 +123,8 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 | `/api/v1/lightning/nodeInfo?id=` | GET | état d'un nœud |
 | `/api/v1/lightning/uri?id=` | GET | première URI publique du nœud |
 | `/api/v1/lightning/wallet/unlock` | POST | déverrouiller le wallet (`id`, `password` dans le corps uniquement) ; `HX-Trigger: wallet-unlocked` si succès |
-| `/api/v1/lightning/peer` | POST | connecter un peer (`id`, `uri`) |
-| `/api/v1/lightning/channel` | POST | ouvrir un canal (`id`, `pubKey`, `amount`) |
+| `/api/v1/lightning/peer` | POST | connecter un peer (`id`, `uri`) ; HTMX : `HX-Trigger: peer-added` si succès (pas sur erreur, pas hors HTMX) |
+| `/api/v1/lightning/channel` | POST | ouvrir un canal (`id`, `pubKey`, `amount`) ; HTMX : `HX-Trigger: channel-opened` si succès (pas sur erreur, pas hors HTMX) |
 | `/api/v1/lightning/balance` | GET | solde on-chain et canaux (`id`) ; JSON ou HTMX (`balance.gohtml`) ; 400 "The wallet is not unlocked." si le wallet n'est pas prêt |
 | `/api/v1/lightning/channels` | GET | lister les canaux ouverts et en attente (`id`) ; JSON ou HTMX (`channels.gohtml`) |
 | `/api/v1/lightning/channel/close` | POST | fermer un canal (`id`, `channelPoint` `txid:index`, `force` optionnel, défaut `false`) ; `HX-Trigger: channel-closed` si succès. Pré-contrôle applicatif : canal inconnu, non fermable ou pair hors ligne (fermeture coopérative) -> 400 |
@@ -164,7 +164,7 @@ POST /api/v1/lightning/wallet/unlock          (id et password dans le corps uniq
     erreur : toast d'erreur sans HX-Trigger (messages constants, le mot de passe n'apparaît jamais)
 ```
 Côté interface (`lightning/templates/nodes.gohtml` et `web/templates/nodePage.gohtml`), le bouton 🔓 n'apparaît que sur les nœuds `locked` et ouvre une `<dialog>` qui demande le mot de passe.
-La requête part directement vers `/api/v1/lightning/wallet/unlock` (même origine). En cas de succès, la dialogue se ferme (événement `wallet-unlocked`, écouté dans `web/static/js/generic.js`) et la liste se rafraîchit ; tant qu'un nœud est en démarrage (`data-starting`, libellé `Starting`), la liste est rechargée toutes les 3 s jusqu'à passer à `Unlocked`. Le panneau du nœud sélectionné n'est pas rechargé après le déverrouillage : il faut cliquer à nouveau sur la ligne.
+La requête part directement vers `/api/v1/lightning/wallet/unlock` (même origine). Quelle que soit la réponse, la dialogue se ferme une fois la requête terminée (`htmx:afterRequest` dans `web/static/js/generic.js`, voir « Dialogues »), pour que le toast ✅ ou ❌ reste visible. En cas de succès, l'événement `wallet-unlocked` (toujours émis) rafraîchit la liste ; tant qu'un nœud est en démarrage (`data-starting`, libellé `Starting`), la liste est rechargée toutes les 3 s jusqu'à passer à `Unlocked`. Le panneau du nœud sélectionné n'est pas rechargé après le déverrouillage : il faut cliquer à nouveau sur la ligne.
 La commande `lncli ... unlock` reste possible en parallèle. La création d'un wallet (`InitWallet`) n'est pas gérée par l'application.
 
 ## Exemple de flux : fermeture d'un canal
@@ -248,25 +248,42 @@ Un onglet n'est jamais reconnu par son seul identifiant : un client reçoit une 
 - **Identifiant d'onglet** : 128 bits aléatoires en hexadécimal, généré par `web.RenderPage` à chaque rendu complet de page. Le layout le met dans `sse-connect="/api/v1/stream-event?tab=…"` et dans `hx-headers` (`X-Tab-ID`) sur `<body>`, donc sur toutes les requêtes htmx. Une requête sans identifiant valide n'a pas d'audience `tab`. Recharger la page donne un nouvel identifiant, et le flux est rouvert avec.
 
 ### Découpage de l'historique htmx
-Le bloc qui ouvre le flux SSE est placé **hors** de l'élément `hx-history-elt`, qui englobe l'en-tête, le menu, le toaster et `#result`. htmx ne restaure que le contenu intérieur de cet élément lors d'un retour arrière : le flux et son identifiant d'onglet restent donc ceux de la page courante. Sans ce découpage, un retour arrière (cache manqué, ou page restaurée depuis le cache d'historique) rouvrait le flux avec un autre identifiant, et l'onglet ne recevait plus ses paiements. Le cache d'historique (partagé par les onglets) ne contient pas d'identifiant d'onglet. Le rendu d'un retour arrière génère quand même un identifiant, ignoré par htmx. `integration/history_test.go` vérifie la structure du layout.
+Le bloc qui ouvre le flux SSE, et la zone `#notifications` qui reçoit ses messages, sont placés **hors** de l'élément `hx-history-elt`, qui englobe l'en-tête, le menu et `#result`. Les notifications ne sont donc jamais dans le cache d'historique. htmx ne restaure que le contenu intérieur de cet élément lors d'un retour arrière : le flux et son identifiant d'onglet restent donc ceux de la page courante. Sans ce découpage, un retour arrière (cache manqué, ou page restaurée depuis le cache d'historique) rouvrait le flux avec un autre identifiant, et l'onglet ne recevait plus ses paiements. Le cache d'historique (partagé par les onglets) ne contient pas d'identifiant d'onglet. Le rendu d'un retour arrière génère quand même un identifiant, ignoré par htmx. `integration/history_test.go` vérifie la structure du layout.
 
 ### Événements
 - `init` : envoyé à l'ouverture du flux (le flux est enregistré dans le hub avant cet événement).
-- `message` : une mise à jour de paiement, rendue en HTML dans le bloc `sse-swap="message"`.
-- `error` : erreur du flux de paiement, texte `Error: <erreur>`, rendu dans un bloc distinct (`sse-swap="error"`), sous le dernier statut. Il est envoyé à la même audience que les mises à jour.
-- Un commentaire `: ping` est envoyé toutes les 25 s pour garder la connexion ouverte. Les retours à la ligne des valeurs sont remplacés par des espaces.
+- `message` : une mise à jour de paiement, envoyée comme notification HTML (voir « Rendu des notifications »). Niveau : `SUCCEEDED` → succès, `FAILED` → erreur, `INITIATED`, `IN_FLIGHT` et `UNKNOWN` → information.
+- `error` : erreur du flux de paiement, texte `Error: <erreur>`, envoyé comme notification d'erreur (`role="alert"`). Il est envoyé à la même audience que les mises à jour.
+- Les deux événements sont écoutés par le même élément `#notifications` (`sse-swap="message,error"`).
+- Un commentaire `: ping` est envoyé toutes les 25 s pour garder la connexion ouverte. Le HTML de chaque notification est ramené sur une seule ligne (retours à la ligne remplacés par des espaces) pour tenir dans une trame SSE.
+
+### Rendu des notifications
+- Une notification est rendue par `common.RenderNotification(level, message)` à partir de `common/templates/notification.gohtml`. Les toasts HTTP (`HTMXMessageOk` / `HtmxMessageKo`, via `success.gohtml` et `error.gohtml`) et les messages SSE passent par ce même composant.
+- Les toasts HTTP sont des éléments `hx-swap-oob="beforeend:#notifications"` ; ils s'empilent, le nouveau en bas.
+- `sse.Level` : `info` (défaut, aussi pour un niveau vide ou inconnu), `success`, `error`. Le champ `Data` d'une notification reste du texte brut : le HTML est produit au moment du rendu, et le message est échappé par `html/template`.
+- Une notification `error` porte `role="alert"` ; les autres n'en ont pas.
+- Chaque notification a un bouton ✕ (`data-notification-close`). Elle se ferme seule après 10 s, sauf pendant qu'elle est survolée ou qu'un élément du bloc a le focus ; quitter le survol ou le focus relance un délai de 10 s (`web/static/js/generic.js`).
+- `#notifications` est un élément `role="log"` en `aria-live="polite"`, nommé « Notifications ». Il est dans le bloc `sse-connect` et hors de `hx-history-elt`, et n'est jamais remplacé.
+
+### Dialogues
+- Les actions de la page « Node » ont des dialogues natifs `<dialog>` ouverts avec `showModal()` :
+  - `#peer-dialog` (« Connect peer ») : formulaire `POST /api/v1/lightning/peer` (`uri`), et `#channel-dialog` (« New channel ») : `POST /api/v1/lightning/channel` (`pubKey`, `amount` ≥ 20000). Les deux boutons d'ouverture ont `data-open-dialog="<id>"` et sont dans la section « Channels » de `nodePanel.gohtml`. Les formulaires ont `hx-swap="none"`.
+  - `#unlock-dialog` (🔓, `nodePage.gohtml`) suit la même fermeture. `#confirm-dialog` (`layout.gohtml`) n'a pas de formulaire : `generic.js` l'ouvre à la place de `hx-confirm` et n'émet la requête qu'après confirmation.
+- Un formulaire dans un dialogue ouvert ferme ce dialogue à la fin de sa requête, succès ou échec, pour que le toast ne soit pas caché par le fond modal. Les valeurs saisies sont conservées sur échec.
+- Après un succès, le formulaire est vidé (`hx-on="channel-opened: this.reset()"`, `hx-on="peer-added: this.reset()"`) ; les listes de canaux, le solde et les infos du nœud se rechargent sur `channel-opened` et `peer-added` (`HX-Trigger` côté HTMX uniquement).
+- Fermer un dialogue avec Échap ou « Cancel » ne déclenche aucune requête.
 
 Un client dont le tampon est plein (16 notifications en attente) ne reçoit pas la notification : elle est perdue et journalisée, le hub ne bloque jamais.
 
 ### Bus : `LocalBus` ou NATS
 - `NATS_URL` vide (`go run`, tests) : `sse.LocalBus` livre directement au hub de l'instance. Une seule instance peut alors servir les notifications.
-- `NATS_URL` défini (compose, Kubernetes) : `infra/nats.Bus` publie sur NATS (core, sans persistance) et s'abonne à `lp.notify.>`. Chaque instance livre à ses clients ce qu'elle reçoit, y compris ses propres publications. Sujets : `lp.notify.all`, `lp.notify.session.<sid>`, `lp.notify.tab.<sid>.<tab>`. Le message est un JSON `{"audience":{"kind","sid","tab"},"event","data"}`.
+- `NATS_URL` défini (compose, Kubernetes) : `infra/nats.Bus` publie sur NATS (core, sans persistance) et s'abonne à `lp.notify.>`. Chaque instance livre à ses clients ce qu'elle reçoit, y compris ses propres publications. Sujets : `lp.notify.all`, `lp.notify.session.<sid>`, `lp.notify.tab.<sid>.<tab>`. Le message est un JSON `{"audience":{"kind","sid","tab"},"event","data","level"}` (`level` absent si vide). `data` est du texte brut ; le HTML est produit par l'instance qui livre au client.
 - Au démarrage, si NATS est injoignable, l'API s'arrête avec une erreur (code de sortie non nul). Ensuite, la connexion est rétablie sans limite de tentatives (`MaxReconnects(-1)`) ; les notifications publiées pendant la coupure sont perdues.
 - **`/ready`** (port ops) répond `503` tant que la connexion à NATS n'est pas `CONNECTED`, et `200` sinon. `/health` ne dépend pas de NATS. Conséquence : une panne de NATS retire **toutes** les instances de l'API du trafic (Kubernetes n'envoie plus de requêtes aux pods non prêts, via l'ingress aussi) : les pages et les écrans de nœuds ne répondent plus, pas seulement les notifications. Une coupure plus courte que le délai de sondage (3 échecs à 10 s par défaut) ne retire pas les pods.
 
 ### Limites
 - Pas de persistance ni de rejeu : une notification n'atteint que les clients connectés au moment de la publication. Pas de `Last-Event-ID`.
-- NATS n'a ni authentification ni TLS (hors périmètre pour l'instant). Tout pod qui atteint `nats:4222` peut lire les notifications, avec leurs identifiants, et publier du HTML que la page insère.
+- NATS n'a ni authentification ni TLS (hors périmètre pour l'instant). Tout pod qui atteint `nats:4222` peut lire les notifications, avec leurs identifiants, et publier des notifications que les pages affichent (texte échappé, pas de HTML).
 - Le texte d'erreur d'un paiement est inséré dans la page sans échappement HTML (comportement pré-existant).
 - La goroutine qui suit un paiement tourne sur l'instance qui a reçu la requête : si cette instance s'arrête, les notifications suivantes de ce paiement sont perdues (d'après le code, non testé sur le cluster).
 - Chaque instance reçoit toutes les notifications et filtre localement : acceptable à cette échelle.
