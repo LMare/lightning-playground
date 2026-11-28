@@ -11,7 +11,10 @@ import (
 // The audience of a notification is identified by a browser session (cookie) and a tab (given to
 // each full page render). Neither is authentication.
 
-const sessionCookie = "lp_sid"
+const (
+	sessionCookie = "lp_sid"
+	tabHeader     = "X-Tab-ID" // sent by htmx, see hx-headers in the layout
+)
 
 // audienceIDPattern is strict on purpose: the ids end up in message bus subjects.
 var audienceIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -25,6 +28,14 @@ func NewAudienceID() string {
 
 // IsAudienceID tells whether id has the format of a session or tab id.
 func IsAudienceID(id string) bool { return audienceIDPattern.MatchString(id) }
+
+// TabID returns the id of the tab that sent the request, or "" if it is missing or invalid.
+func TabID(r *http.Request) string {
+	if id := r.Header.Get(tabHeader); IsAudienceID(id) {
+		return id
+	}
+	return ""
+}
 
 type sessionIDKey struct{}
 

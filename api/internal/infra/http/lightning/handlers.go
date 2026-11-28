@@ -230,8 +230,15 @@ func (h *Handler) HandleMakePayment(response http.ResponseWriter, request *http.
 		return
 	}
 
+	// the updates go to the tab that pays, or to its whole browser session without a tab id
+	recipient, err := domain.NewRecipient(common.SessionID(request.Context()), common.TabID(request))
+	if err != nil {
+		common.Fail(response, request, "Fail to pay the invoice.", err)
+		return
+	}
+
 	// pay the invoice (async updates via SSE)
-	if err := h.channelService.Pay(request.Context(), id, paymentRequest); err != nil {
+	if err := h.channelService.Pay(request.Context(), recipient, id, paymentRequest); err != nil {
 		failUseCase(response, request, "Fail to pay the invoice.", err)
 		return
 	}

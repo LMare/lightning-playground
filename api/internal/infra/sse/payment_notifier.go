@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 
+	"github.com/Lmare/lightning-playground/api/internal/business/lightning/domain"
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/port"
 )
 
@@ -22,9 +23,16 @@ func NewPaymentNotifier(bus Bus) *PaymentNotifier { return &PaymentNotifier{bus:
 
 var _ port.PaymentNotifier = (*PaymentNotifier)(nil)
 
-func (n *PaymentNotifier) Watch(progress port.PaymentProgress) {
-	// The port does not say yet who started the payment: every client is notified.
-	go n.forward(Audience{Kind: AudienceAll}, progress)
+func (n *PaymentNotifier) Watch(recipient domain.Recipient, progress port.PaymentProgress) {
+	go n.forward(audienceOf(recipient), progress)
+}
+
+// audienceOf targets the tab of the recipient, or its whole session when the tab is unknown.
+func audienceOf(recipient domain.Recipient) Audience {
+	if recipient.TabID == "" {
+		return Audience{Kind: AudienceSession, SID: recipient.SessionID}
+	}
+	return Audience{Kind: AudienceTab, SID: recipient.SessionID, Tab: recipient.TabID}
 }
 
 // forward publishes each update, then the final error if any, and closes the progress.

@@ -50,6 +50,7 @@ type PaymentProgress interface {
 
 // PaymentNotifier is the outbound port used to tell the user about a payment progress.
 type PaymentNotifier interface {
-	// Watch consumes the progress asynchronously and closes it when finished.
-	Watch(progress PaymentProgress)
+	// Watch consumes the progress asynchronously, tells the recipient about it and closes it when
+	// finished.
+	Watch(recipient domain.Recipient, progress PaymentProgress)
 }
