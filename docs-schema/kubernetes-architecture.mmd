@@ -30,6 +30,10 @@ graph TD
             BTCD0["🔗 BTCD-0<br/>Port 18556 RPC<br/>Port 18555 P2P<br/>PVC: btcd"]
             BTCDS["🔗 BTCD Headless<br/>DNS: btcd-0<br/>.btcd-headless"]
         end
+
+        subgraph "Notifications<br/>Deployment (1 replica)"
+            NATS["📣 NATS<br/>core, no JetStream<br/>client 4222"]
+        end
     end
     
     FEI -->|ingress 80/443| BES
@@ -39,6 +43,9 @@ graph TD
     
     BE1 -->|gRPC:10009| LNDS
     BE2 -->|gRPC:10009| LNDS
+
+    BE1 -->|pub/sub:4222| NATS
+    BE2 -->|pub/sub:4222| NATS
     
     LNDS --> LND0
     LNDS --> LND1
@@ -92,5 +99,6 @@ graph TD
     class BE1,BE2,BES api
     class LND0,LND1,LND2,LND3,LNDS lightning
     class BTCD0,BTCDS bitcoin
+    class NATS api
     class PVBTCD,PVLND storage
     class SA,SEC security

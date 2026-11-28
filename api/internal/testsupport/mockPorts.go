@@ -83,7 +83,9 @@ func (m *MockWalletGateway) GetBalance(ctx context.Context, id domain.NodeID) (d
 // MockPaymentNotifier mocks port.PaymentNotifier.
 type MockPaymentNotifier struct{ mock.Mock }
 
-func (m *MockPaymentNotifier) Watch(progress port.PaymentProgress) { m.Called(progress) }
+func (m *MockPaymentNotifier) Watch(recipient domain.Recipient, progress port.PaymentProgress) {
+	m.Called(recipient, progress)
+}
 
 var (
 	_ port.NodeInspector   = (*MockNodeInspector)(nil)

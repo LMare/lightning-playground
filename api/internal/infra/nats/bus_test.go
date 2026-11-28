@@ -1,0 +1,182 @@
+package nats_test
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	natsbus "github.com/Lmare/lightning-playground/api/internal/infra/nats"
+	"github.com/Lmare/lightning-playground/api/internal/infra/sse"
+	"github.com/nats-io/nats-server/v2/server"
+	natsgo "github.com/nats-io/nats.go"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	sidA = "0123456789abcdef0123456789abcdef"
+	sidB = "fedcba9876543210fedcba9876543210"
+	tab1 = "11111111111111111111111111111111"
+	tab2 = "22222222222222222222222222222222"
+)
+
+var _ sse.Bus = (*natsbus.Bus)(nil)
+
+// startServer runs an embedded nats-server on a random port.
+func startServer(t *testing.T) *server.Server {
+	t.Helper()
+	srv, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: server.RANDOM_PORT, NoLog: true, NoSigs: true})
+	require.NoError(t, err)
+	go srv.Start()
+	t.Cleanup(func() {
+		srv.Shutdown()
+		srv.WaitForShutdown()
+	})
+	require.True(t, srv.ReadyForConnections(5*time.Second), "embedded nats-server not ready")
+	return srv
+}
+
+// newPod is the notification pipeline of one api replica.
+func newPod(t *testing.T, url string) (*sse.Hub, *natsbus.Bus) {
+	t.Helper()
+	hub := sse.NewHub()
+	bus, err := natsbus.Connect(url, hub)
+	require.NoError(t, err)
+	t.Cleanup(func() { bus.Close() })
+	return hub, bus
+}
+
+// settle leaves the server the time to register the subscriptions.
+func settle() { time.Sleep(200 * time.Millisecond) }
+
+type client struct {
+	name string
+	ch   <-chan sse.Notification
+}
+
+func register(t *testing.T, hub *sse.Hub, name, sid, tab string) client {
+	t.Helper()
+	ch, unregister := hub.Register(sid, tab)
+	t.Cleanup(unregister)
+	return client{name: name, ch: ch}
+}
+
+func assertReceives(t *testing.T, c client, want sse.Notification) {
+	t.Helper()
+	select {
+	case got := <-c.ch:
+		assert.Equal(t, want, got, c.name)
+	case <-time.After(2 * time.Second):
+		assert.Fail(t, "notification not received", "%s: %+v", c.name, want)
+	}
+}
+
+func assertSilent(t *testing.T, clients ...client) {
+	t.Helper()
+	time.Sleep(200 * time.Millisecond)
+	for _, c := range clients {
+		select {
+		case n := <-c.ch:
+			assert.Fail(t, "unexpected notification", "%s: %+v", c.name, n)
+		default:
+		}
+	}
+}
+
+func audiences() map[string]sse.Audience {
+	return map[string]sse.Audience{
+		"all":     {Kind: sse.AudienceAll},
+		"session": {Kind: sse.AudienceSession, SID: sidA},
+		"tab":     {Kind: sse.AudienceTab, SID: sidA, Tab: tab1},
+	}
+}
+
+// nats-sse case 8: what one pod publishes reaches the matching clients of every pod, once.
+func TestBus_RoundTripBetweenTwoPods(t *testing.T) {
+	url := startServer(t).ClientURL()
+	hubA, busA := newPod(t, url)
+	hubB, _ := newPod(t, url)
+	local := register(t, hubA, "pod A (A,1)", sidA, tab1)
+	remote := register(t, hubB, "pod B (A,1)", sidA, tab1)
+	otherTab := register(t, hubB, "pod B (A,2)", sidA, tab2)
+	otherBrowser := register(t, hubB, "pod B (B,1)", sidB, tab1)
+	everyone := []client{local, remote, otherTab, otherBrowser}
+	reached := map[string][]client{
+		"all":     everyone,
+		"session": {local, remote, otherTab},
+		"tab":     {local, remote},
+	}
+	settle()
+
+	for name, audience := range audiences() {
+		t.Run(name, func(t *testing.T) {
+			sent := sse.Notification{Audience: audience, Event: "error", Data: "payload " + name + " é 💸"}
+
+			require.NoError(t, busA.Publish(sent))
+
+			for _, c := range reached[name] {
+				assertReceives(t, c, sent)
+			}
+			assertSilent(t, everyone...)
+		})
+	}
+}
+
+// nats-sse section 4: the subjects of the three audiences, and a JSON wire format.
+func TestBus_Subjects(t *testing.T) {
+	url := startServer(t).ClientURL()
+	_, bus := newPod(t, url)
+	spy, err := natsgo.Connect(url)
+	require.NoError(t, err)
+	defer spy.Close()
+	sub, err := spy.SubscribeSync("lp.notify.>")
+	require.NoError(t, err)
+	require.NoError(t, spy.Flush())
+	subjects := map[string]string{
+		"all":     "lp.notify.all",
+		"session": "lp.notify.session." + sidA,
+		"tab":     "lp.notify.tab." + sidA + "." + tab1,
+	}
+
+	for name, audience := range audiences() {
+		require.NoError(t, bus.Publish(sse.Notification{Audience: audience, Event: "message", Data: name}))
+
+		msg, err := sub.NextMsg(2 * time.Second)
+		require.NoError(t, err, name)
+		assert.Equal(t, subjects[name], msg.Subject)
+		assert.True(t, json.Valid(msg.Data), "%s: JSON wire format, got %q", name, msg.Data)
+	}
+}
+
+// A message that is not a notification is ignored and does not stop the subscription.
+func TestBus_IgnoresInvalidPayloads(t *testing.T) {
+	url := startServer(t).ClientURL()
+	hub, bus := newPod(t, url)
+	c := register(t, hub, "(A,1)", sidA, tab1)
+	intruder, err := natsgo.Connect(url)
+	require.NoError(t, err)
+	defer intruder.Close()
+	settle()
+
+	for _, payload := range []string{"not json", "{}", "null"} {
+		require.NoError(t, intruder.Publish("lp.notify.all", []byte(payload)))
+	}
+	require.NoError(t, intruder.Flush())
+	assertSilent(t, c)
+
+	sent := sse.Notification{Audience: sse.Audience{Kind: sse.AudienceAll}, Event: "message", Data: "valid"}
+	require.NoError(t, bus.Publish(sent))
+	assertReceives(t, c, sent)
+}
+
+// nats-sse section 2: NATS unreachable at startup is an error, so that the api can fail fast.
+func TestBus_ConnectFailsWhenTheServerIsUnreachable(t *testing.T) {
+	srv := startServer(t)
+	url := srv.ClientURL()
+	srv.Shutdown()
+	srv.WaitForShutdown()
+
+	_, err := natsbus.Connect(url, sse.NewHub())
+
+	assert.Error(t, err)
+}

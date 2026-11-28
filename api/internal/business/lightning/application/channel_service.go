@@ -43,13 +43,13 @@ func (s *ChannelService) CreateInvoice(ctx context.Context, id domain.NodeID, me
 	return s.payments.CreateInvoice(ctx, id, memo, amountSat)
 }
 
-// Pay starts the payment of an invoice; its progress is reported asynchronously to the notifier.
-func (s *ChannelService) Pay(ctx context.Context, id domain.NodeID, paymentRequest string) error {
+// Pay starts the payment of an invoice; its progress is reported asynchronously to the recipient.
+func (s *ChannelService) Pay(ctx context.Context, recipient domain.Recipient, id domain.NodeID, paymentRequest string) error {
 	progress, err := s.payments.PayInvoice(ctx, id, paymentRequest)
 	if err != nil {
 		return err
 	}
-	s.notifier.Watch(progress)
+	s.notifier.Watch(recipient, progress)
 	return nil
 }
 

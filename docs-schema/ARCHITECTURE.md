@@ -52,6 +52,7 @@
 - Port ops: `API_OPS_PORT` (9090), `/health`, `/ready`, `/metrics`, interne au cluster uniquement
 - Parle gRPC (avec macaroon + TLS) aux nœuds LND ; il n'expose pas de gRPC
 - Persiste les utilisateurs de démonstration dans PostgreSQL (migrations au démarrage)
+- Les notifications SSE passent par NATS (core, `NATS_URL`) pour que plusieurs instances de l'API (2 réplicas sur Kubernetes) les reçoivent ; `/ready` dépend de la connexion à NATS (détails dans API_ARCHITECTURE.md)
 
 ### 2 bis. **PostgreSQL**
 - Table `users` (données de démo), accessible uniquement par l'API

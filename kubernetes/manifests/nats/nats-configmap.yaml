@@ -1,0 +1,13 @@
+# Configuration of the NATS server: core NATS only (plain pub/sub), no jetstream block, so no state to keep.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  labels:
+    app: nats
+  name: nats-config
+  namespace: lightning-playground
+data:
+  nats.conf: |
+    server_name: nats
+    port: 4222         # clients
+    http_port: 8222    # monitoring and health (/healthz)

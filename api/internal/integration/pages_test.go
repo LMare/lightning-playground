@@ -175,7 +175,7 @@ func TestPages_LayoutContent(t *testing.T) {
 
 	body := doPlain(h, http.MethodGet, "/node", nil).Body.String()
 
-	assert.Contains(t, body, `sse-connect="/api/v1/stream-event"`)
+	assert.Contains(t, body, `sse-connect="/api/v1/stream-event?tab=`)
 	assert.Contains(t, body, `hx-get="/api/v1/version"`)
 	assert.Contains(t, body, `id="toaster"`)
 	assert.Contains(t, body, `id="confirm-dialog"`)
@@ -254,7 +254,9 @@ func TestPages_EveryLinkResolves(t *testing.T) {
 		}
 		body := src.body
 		for _, m := range sseLinkRe.FindAllStringSubmatch(body, -1) {
-			assert.Equal(t, "/api/v1/stream-event", m[1])
+			link, err := url.Parse(m[1])
+			assert.NoError(t, err)
+			assert.Equal(t, "/api/v1/stream-event", link.Path)
 			// blocking handler: run it with an already-cancelled context so it returns at once
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()

@@ -69,6 +69,9 @@ docker stop lightning-playground-control-plane
 **Migration depuis l'ancien frontend (une seule fois)** : le service `frontend` a été supprimé, `kubectl apply -R` ne supprime pas les ressources retirées :
 `kubectl delete deploy/frontend svc/frontend ingress/frontend-ingress -n lightning-playground`
 
+**NATS : voir les notifications qui circulent entre les pods API**
+`kubectl run -it --rm natscli --image=natsio/nats-box -- nats sub 'lp.>' -s nats://nats:4222`
+
 **images dans kind**
 `docker exec -it lightning-playground-control-plane crictl images | grep LMare`
 pour supprimer

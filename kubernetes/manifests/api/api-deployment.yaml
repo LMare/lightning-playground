@@ -9,7 +9,7 @@ metadata:
   name: api
   namespace : lightning-playground
 spec:
-  replicas: 1 # SSE needs a broker (NATS, separate branch) before scaling: single hard-coded session
+  replicas: 2
   selector:
     matchLabels:
       app: api
@@ -26,6 +26,9 @@ spec:
       containers:
         - name: api
           image: LMare/lightning-playground-api:v0.3.1
+          env:
+            - name: NATS_URL
+              value: nats://nats.lightning-playground.svc.cluster.local:4222
           ports:
             - name: api-port
               containerPort: 8080
