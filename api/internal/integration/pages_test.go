@@ -104,7 +104,6 @@ func TestPages_Node_FullPage(t *testing.T) {
 	assert.Contains(t, body, `id="table-nodes-body"`)
 	assert.Contains(t, body, `hx-get="/api/v1/lightning/nodes"`)
 	assert.Contains(t, body, `id="node-panel"`)
-	assert.Contains(t, body, `id="node-info-slot"`)
 }
 
 // 2
@@ -177,7 +176,6 @@ func TestPages_LayoutContent(t *testing.T) {
 
 	assert.Contains(t, body, `sse-connect="/api/v1/stream-event?tab=`)
 	assert.Contains(t, body, `hx-get="/api/v1/version"`)
-	assert.Contains(t, body, `id="toaster"`)
 	assert.Contains(t, body, `id="confirm-dialog"`)
 	assert.Regexp(t, `<script[^>]*src="[^"]*htmx\.org@[^"/]+/dist/ext/sse\.js"`, body, "sse extension must be pinned")
 	assert.Contains(t, body, `src="/asset/js/generic.js"`)

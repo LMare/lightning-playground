@@ -110,7 +110,7 @@ func TestBus_RoundTripBetweenTwoPods(t *testing.T) {
 
 	for name, audience := range audiences() {
 		t.Run(name, func(t *testing.T) {
-			sent := sse.Notification{Audience: audience, Event: "error", Data: "payload " + name + " é 💸"}
+			sent := sse.Notification{Audience: audience, Event: "error", Data: "payload " + name + " é 💸", Level: sse.LevelError}
 
 			require.NoError(t, busA.Publish(sent))
 
