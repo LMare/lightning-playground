@@ -62,6 +62,8 @@ Go to : http://lightning-playground.local/ (Kubernetes)
 
 The api serves the web interface itself (no separate frontend service). Its app port (8080) is published as `3000` by docker compose and routed by the `app-ingress`; the ops port (9090: `/health`, `/ready`, `/metrics`) is cluster-internal and not published.
 
+**Upgrading an existing deployment to the official LND image (one-way):** back up the LND volumes first, see [Upgrading LND (one-way)](#upgrading-lnd-one-way), before any `make deploy` or `docker compose up`.
+
 **Upgrading an existing Kubernetes cluster (one time):** the `frontend` deployment, service and ingress were removed. `kubectl apply -R` does not delete removed resources, so run once:
 ```bash
 kubectl delete deploy/frontend svc/frontend ingress/frontend-ingress -n lightning-playground
@@ -186,7 +188,13 @@ kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 1
   4. Import the invoice on another node and pay-it
   5. List the channels of a node (open and pending) in the "Channels" section and close one of them:
      cooperatively by default, or by force (the funds then stay locked for the CSV delay).
-     A closing channel only completes once blocks are mined, as above.
+     A closing channel only completes once blocks are mined: since LND 0.21 a close needs 3 to 6 confirmations (depending on the channel capacity), so mine at least 6 blocks:
+```bash
+# Docker compose
+docker exec -it lightning-playground-btcd-1 btcctl --simnet generate 6
+# Kubernetes
+kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 6
+```
   6. Check the balance of a node in the "Balance" section: on-chain confirmed, unconfirmed and total, then the channel balances (local, remote, pending open, in-flight HTLCs). Each amount in sat also shows an approximate BTC value (2 decimals).
      The balance is refreshed when a node is selected, after a channel is opened or closed, or with the ↻ button. The wallet must be unlocked.
 
@@ -196,5 +204,84 @@ kubectl scale statefulset lnd --replicas=5
 ```
 
 ## Note :
-The app works with a LND customised [LMare/lnd](https://github.com/LMare/lnd/tree/feature/gRPC-alias-color).
-This version allow to modify the alias and the color of the node LND by gRPC call.
+The app runs the official [`lightninglabs/lnd`](https://hub.docker.com/r/lightninglabs/lnd) image (v0.21.8-beta, tag `LND_TAG` in `.env` and image of `kubernetes/manifests/lnd/lnd-statefulset.yaml`).
+The alias and the color of a node are changed through the official gRPC call `peersrpc.Peers/UpdateNodeAnnouncement`. LND keeps them across restarts as long as `--alias` and `--color` are not set, so do not add these flags.
+
+## Upgrading LND (one-way)
+
+For an existing deployment running the former custom image `LMare/lnd:v0.20.0-beta-custom`. LND 0.21 migrates the node databases: **there is no downgrade without restoring a backup**, so the backup (step 3) is mandatory. Do all the steps in order, and do not run `make deploy`, `make refresh-new-version` or `docker compose up` on the new version before the backup is done.
+
+### Kubernetes (kind)
+
+1. Before the upgrade, for each node (`lnd-0` to `lnd-3`; the wallet must be unlocked for `getinfo`), note `version`, `identity_pubkey`, `alias`, `color` and the channel counts:
+```bash
+kubectl exec lnd-0 -n lightning-playground -c lnd -- lncli --network=simnet getinfo
+```
+Check the data size and the free disk space (the migration needs room):
+```bash
+kubectl exec lnd-0 -n lightning-playground -c lnd -- du -sh /root/.lnd
+docker exec lightning-playground-control-plane df -h /var/local-path-provisioner
+```
+2. Stop all the nodes together, then wait until the pods are gone:
+```bash
+kubectl scale statefulset lnd -n lightning-playground --replicas=0
+kubectl wait --for=delete pod -l app=lnd -n lightning-playground --timeout=180s
+```
+3. Back up all the volumes at the same moment (adapt the list if you added nodes), and check the archives. Keep the image `LMare/lnd:v0.20.0-beta-custom` on your machine for a rollback.
+```bash
+for i in 0 1 2 3; do
+  PV=$(kubectl get pvc lnd-data-lnd-$i -n lightning-playground -o jsonpath='{.spec.volumeName}')
+  DIR=$(kubectl get pv "$PV" -o jsonpath='{.spec.local.path}{.spec.hostPath.path}')
+  docker exec lightning-playground-control-plane tar czf - -C "$DIR" . > lnd-$i-backup.tgz \
+    && tar tzf lnd-$i-backup.tgz > /dev/null \
+    && echo "lnd-$i: backup OK" || echo "lnd-$i: BACKUP FAILED, stop here"
+done
+ls -lh lnd-*-backup.tgz
+```
+These archives contain the wallets and macaroons: keep them private and out of git.
+
+4. Build and roll out. This bumps the version, builds the api and the sidecars, loads the images (including `lightninglabs/lnd:v0.21.8-beta`) and deploys, which restarts the 4 lnd replicas on the new image:
+```bash
+make refresh-new-version
+```
+5. Follow the logs of each node and unlock each wallet from the app. Expect `version 0.21.8-beta`, the migrations applied after the unlock, and no `refusing to revert` error.
+```bash
+kubectl logs lnd-0 -n lightning-playground -c lnd -f
+```
+6. Check:
+   - M1: every node starts, unlocks from the app and reports 0.21.8;
+   - M2: the pubkeys and the channels are unchanged;
+   - M3: changing the alias and the color from the node page updates the node list and the node info;
+   - M4: the alias and the color survive `kubectl delete pod lnd-0 -n lightning-playground` followed by an unlock;
+   - M5: saving unchanged alias and color again shows ✅;
+   - M6: a wrong unlock password still shows the "wrong password" error;
+   - M7: opening a channel, creating an invoice, paying it and closing cooperatively (mine at least 6 blocks) still work.
+7. Rollback, only if one of M1 to M5 fails. Restore **all** the volumes, never a subset: restoring a single node would replay an old channel state against its peers. This deletes the current content of the volumes.
+```bash
+kubectl scale statefulset lnd -n lightning-playground --replicas=0
+kubectl wait --for=delete pod -l app=lnd -n lightning-playground --timeout=180s
+# nothing is deleted unless the 4 archives are readable
+OK=yes
+for i in 0 1 2 3; do tar tzf lnd-$i-backup.tgz > /dev/null || { echo "lnd-$i: BACKUP UNREADABLE, stop here"; OK=no; }; done
+[ "$OK" = yes ] && for i in 0 1 2 3; do
+  PV=$(kubectl get pvc lnd-data-lnd-$i -n lightning-playground -o jsonpath='{.spec.volumeName}')
+  DIR=$(kubectl get pv "$PV" -o jsonpath='{.spec.local.path}{.spec.hostPath.path}')
+  [ -n "$DIR" ] && [ -s lnd-$i-backup.tgz ] || { echo "lnd-$i: missing path or backup, stop here"; break; }
+  docker exec lightning-playground-control-plane find "$DIR" -mindepth 1 -delete
+  docker exec -i lightning-playground-control-plane tar xzf - -C "$DIR" < lnd-$i-backup.tgz
+done
+```
+Then set the image of `kubernetes/manifests/lnd/lnd-statefulset.yaml` back to `LMare/lnd:v0.20.0-beta-custom` and the api image of `kubernetes/manifests/api/api-deployment.yaml` back to its previous tag, load the old LND image if the cluster no longer has it (`kind load docker-image LMare/lnd:v0.20.0-beta-custom --name lightning-playground`), and apply both manifests with `kubectl apply -f`. The blocks mined since the backup stay on btcd: in simnet the nodes rescan them, and channels closed on chain in the meantime show as closed.
+
+### Docker compose
+
+`docker compose up` with the new image applies the same one-way migration. Stop the containers and back up the LND volumes first:
+```bash
+docker compose stop
+for v in lnd-0 lnd-1 tower; do
+  docker run --rm -v lightning-playground_${v}_data:/d -v "$PWD":/b alpine tar czf /b/$v.tgz -C /d .
+done
+docker buildx bake
+docker compose up -d
+```
+To roll back, stop the containers, restore the three archives into their volumes (all of them) and set the LND images of `docker-compose.yml` back to `LMare/lnd:v0.20.0-beta-custom`.

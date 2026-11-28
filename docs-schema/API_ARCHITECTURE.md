@@ -130,7 +130,7 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 | `/api/v1/lightning/channel/close` | POST | fermer un canal (`id`, `channelPoint` `txid:index`, `force` optionnel, défaut `false`) ; `HX-Trigger: channel-closed` si succès. Pré-contrôle applicatif : canal inconnu, non fermable ou pair hors ligne (fermeture coopérative) -> 400 |
 | `/api/v1/lightning/invoice` | POST | créer une facture (`id`, `memo`, `amount`) |
 | `/api/v1/lightning/payment` | POST | payer une facture (`id`, `paymentRequest`), progression via SSE vers l'onglet qui paie (`X-Tab-ID`), ou vers sa session à défaut |
-| `/api/v1/lightning/alias` | PUT | changer alias et couleur (`id`, `alias`, `color`) |
+| `/api/v1/lightning/alias` | PUT | changer alias et couleur (`id`, `alias`, `color`) : un seul appel `peersrpc.Peers/UpdateNodeAnnouncement` ; renvoyer les valeurs actuelles est un succès ; `HX-Trigger: alias-updated` si succès |
 | `/api/v1/users` | GET | liste des utilisateurs (démo) |
 | `/api/v1/stream-event?tab=` | GET | flux SSE de la session (cookie `lp_sid`) et de l'onglet (`tab`) ; événements `init`, `message`, `error` (voir « Notifications SSE ») |
 | `/api/v1/version` | GET | version (port app) |
@@ -307,4 +307,4 @@ Le playground tourne sur simnet et n'a pas d'authentification. Risques connus et
 - **Pas d'authentification, de protection CSRF ni de limitation de débit.** C'est le cas de toutes les routes qui modifient l'état (`/api/v1/lightning/payment`, `/api/v1/lightning/channel`, ...). Une page web ouverte dans le même navigateur peut donc envoyer des tentatives de mot de passe. Les wallets sont des wallets simnet sans valeur, et le déverrouillage ne déplace aucun fonds.
 - **Mot de passe transmis en HTTP clair** entre le navigateur et l'API. `docker-compose.yml` publie `3000:8080` (port app) sur toutes les interfaces, et l'ingress Kubernetes n'a pas de section `tls:`. Ne pas exposer l'application en dehors de la machine locale.
 - **Mot de passe conservé en mémoire** sous forme de `string` Go, donc non effaçable.
-- **Messages d'erreur LND** : l'API reconnaît les échecs par leur texte (`invalid passphrase`, `already unlocked`, `wallet not found`), ce qui suppose LND v0.20. Une autre version peut changer ces textes.
+- **Messages d'erreur LND** : l'API reconnaît certaines réponses par leur texte : au déverrouillage (`invalid passphrase`, `already unlocked`, `wallet not found`) et au changement d'alias/couleur sans modification (`unable to detect any new values to update the node announcement`, traité comme un succès). Elle vise LND v0.21 ; ces textes sont supposés et restent à vérifier sur un nœud réel (contrôles M5 et M6 de la montée de version, voir le README). Une autre version peut les changer.

@@ -5,10 +5,6 @@ variable "BTCD_VERSION" {
   default = "v0.25.0"
 }
 
-variable "LND_TAG" {
-  default = "v0.20.0-beta-custom"
-}
-
 variable "ALPINE_TAG" {
   default = "3.22.2"
 }
@@ -40,7 +36,7 @@ group "sidecars" {
 	targets = ["sidecar-api", "sidecar-lnd", "sidecar-btcd"]
 }
 group "default" {
-	targets = ["api", "btcd", "lnd", "sidecars"]
+	targets = ["api", "btcd", "sidecars"]
 }
 
 
@@ -73,16 +69,6 @@ target "btcd" {
   context = "https://github.com/btcsuite/btcd.git#${BTCD_VERSION}"
   dockerfile = "Dockerfile"
   tags = ["btcsuite/btcd:${BTCD_VERSION}"]
-}
-
-target "lnd" {
-  context = "https://github.com/LMare/lnd.git#feature/gRPC-alias-color"
-  dockerfile = "Dockerfile"
-  args = {
-	  checkout = "feature/gRPC-alias-color"
-	  git_url = "https://github.com/LMare/lnd"
-  }
-  tags = ["LMare/lnd:${LND_TAG}"]
 }
 
 target "sidecar-api" {
