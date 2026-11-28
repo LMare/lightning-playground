@@ -352,8 +352,10 @@ kubectl logs lnd-0 -n lightning-playground -c lnd -f
   echo "ALL 3 BACKUPS OK"
 )
 ```
-2. **Only if step 1 ended with `ALL 3 BACKUPS OK`**, build and start the new version:
+2. **Only if step 1 ended with `ALL 3 BACKUPS OK`**, record the commit deployed before the upgrade, then update the checkout to the new version, build and start it:
 ```bash
+git rev-parse HEAD | tee "$HOME/lnd-backups/compose/former-commit.txt"
+# update the checkout to the new version here (git pull, or git checkout of the new commit)
 docker buildx bake && docker compose up -d
 ```
 3. Rollback. Restore the three volumes, never a subset. This deletes their current content; nothing is deleted unless the containers are stopped, the three archives are valid and the three volumes exist:
@@ -376,4 +378,4 @@ docker buildx bake && docker compose up -d
   echo "ALL 3 VOLUMES RESTORED"
 )
 ```
-**Start nothing before the block ends with `ALL 3 VOLUMES RESTORED`.** Then set the three LND images of `docker-compose.yml` back to `LMare/lnd:v0.20.0-beta-custom` and run `docker compose up -d`. To get the former api back as well, check out the previous commit and run `docker buildx bake api sidecars` before `docker compose up -d`.
+**Start nothing before the block ends with `ALL 3 VOLUMES RESTORED`.** To keep the new api, set the three LND images of `docker-compose.yml` back to `LMare/lnd:v0.20.0-beta-custom` and run `docker compose up -d`. To get the former api back as well, check out the commit recorded in `~/lnd-backups/compose/former-commit.txt` (`git checkout "$(cat "$HOME/lnd-backups/compose/former-commit.txt")"`; it also restores the former LND images of `docker-compose.yml`), run `docker buildx bake api sidecars`, then `docker compose up -d`.
