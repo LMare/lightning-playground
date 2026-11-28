@@ -1,9 +1,10 @@
-<div style="display:flex; flex-direction:row; flex-wrap:wrap; justify-content:center;">
-	<div style="flex-direction: column;">
+<!-- Large screens: sidebar and main column. Below: one column. -->
+<div class="mx-auto my-6 flex w-full max-w-7xl flex-col gap-6 lg:flex-row lg:items-start">
+	<aside aria-labelledby="nodes-title" class="w-full shrink-0 lg:w-80">
 
 		<!-- List Nodes -->
-		<section class="mt-6 mx-6 w-100 bg-base-100 p-4 rounded-box shadow-md">
-			<h2 class="text-xl text-center font-semibold mb-2">⚡️ Lightning nodes ⚡️</h2>
+		<div class="overflow-x-auto bg-base-100 p-4 rounded-box shadow-md">
+			<h2 id="nodes-title" class="text-xl text-center font-semibold mb-2"><span aria-hidden="true">⚡️</span> Lightning nodes</h2>
 			<table class="table table-zebra table-sm table-bordered">
 				<thead>
 					<tr>
@@ -27,9 +28,7 @@
 					</tr>
 				</tbody>
 			</table>
-
-		</section>
-
+		</div>
 
 		<!-- Unlock wallet popup -->
 		<dialog id="unlock-dialog" class="modal">
@@ -52,13 +51,12 @@
 			</div>
 		</dialog>
 
-		<!-- Info of the selected node (filled out-of-band by /node/panel) -->
-		<div id="node-info-slot"></div>
+	</aside>
 
+	<!-- Main column: panel of the selected node (GET /node/panel) -->
+	<div id="node-panel" class="flex w-full min-w-0 flex-col gap-6 lg:flex-1">
+		<p class="rounded-box border border-dashed border-gray-300 p-6 text-center text-gray-600">Select a node to see its details.</p>
 	</div>
-
-	<!-- Panel of the selected node (GET /node/panel) -->
-	<div id="node-panel" style="display:contents"></div>
 </div>
 
 <script>

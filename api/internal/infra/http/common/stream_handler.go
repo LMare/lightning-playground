@@ -48,7 +48,12 @@ func (h *StreamHandler) HandleStreamEvent(response http.ResponseWriter, request 
 	for {
 		select {
 		case n := <-notifications:
-			fmt.Fprintf(response, "event: %s\ndata: %s\n\n", singleLine.Replace(n.Event), singleLine.Replace(n.Data))
+			data, err := RenderNotification(n.Level, n.Data)
+			if err != nil {
+				LogException(err)
+				continue
+			}
+			fmt.Fprintf(response, "event: %s\ndata: %s\n\n", singleLine.Replace(n.Event), singleLine.Replace(data))
 		case <-keepAlive.C:
 			fmt.Fprint(response, ": ping\n\n")
 		case <-request.Context().Done():
