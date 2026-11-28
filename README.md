@@ -27,7 +27,6 @@ TODO :
   - archi hexagonal to complete TI for test cover
   - monitoring (alerts)
   - monitoring (logs)
-  - SSE with Deployement API broken -> need to put a broker (ex: Redis)
   - Wallet creation (`InitWallet`, still done with lncli) to be handled by the api via gRPC `WalletUnlocker` service.
   - Define NetworkPolicies to restrict communication paths (ingress ↔ api ↔ LND ↔ btcd) ?
   - infra as code (Terraform + kubernetes with Kind) ?
@@ -67,6 +66,14 @@ The api serves the web interface itself (no separate frontend service). Its app 
 ```bash
 kubectl delete deploy/frontend svc/frontend ingress/frontend-ingress -n lightning-playground
 ```
+
+**Upgrading an existing Kubernetes cluster (one time, NATS):** the SSE notifications go through a NATS server (`kubernetes/manifests/nats/`, deployed with the manifests, not with Helm). Earlier attempts installed a Helm release named `nats`, in the `lightning-playground` namespace and in `nats-lab`. `kubectl apply -R` does not remove them. If they exist, run once, before `make deploy` (the commands delete resources):
+```bash
+helm uninstall nats -n lightning-playground
+helm uninstall nats -n nats-lab
+kubectl delete ns nats-lab
+```
+Then load the NATS image in kind and redeploy: `make load-images` and `make deploy`.
 
 **Upgrading an existing Kubernetes cluster (one time, `backend` renamed to `api`):** the deployment, service, service account, ServiceMonitor and Grafana dashboard ConfigMap were renamed. `kubectl apply -R` does not delete them, so the old `backend` pod would keep running next to `api` and Prometheus would scrape both. Run once:
 ```bash

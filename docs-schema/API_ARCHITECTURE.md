@@ -27,7 +27,8 @@ graph LR
     subgraph OUT["infra (adaptateurs sortants)"]
         GRPC["grpc/lnd<br/>Gateway"]
         FS["filesystem<br/>node repository"]
-        SSE["sse<br/>hub + PaymentNotifier"]
+        SSE["sse<br/>hub + PaymentNotifier + Bus"]
+        NATSB["nats<br/>Bus (core NATS)"]
         PG["postgres<br/>user repository"]
     end
 
@@ -41,6 +42,8 @@ graph LR
     UPORT -. implémenté par .-> PG
     GRPC -->|gRPC + macaroon| LND["LND nodes"]
     PG --> DB[("PostgreSQL")]
+    SSE --> NATSB
+    NATSB -->|pub/sub, si NATS_URL| NATSSRV[("NATS")]
     HC --> SSE
     BOOT["bootstrap<br/>(composition root)"] -.-> IN
     BOOT -.-> OUT
@@ -63,14 +66,15 @@ api/
       lightning/            domain/  port/  application/
       user/                 domain/  port/  application/
     infra/
-      http/common/          helpers (réponses JSON/HTMX, Fail), probes, version, handler SSE
+      http/common/          helpers (réponses JSON/HTMX, Fail), probes, version, handler SSE, cookie de session (`lp_sid`), identifiant d'onglet (`X-Tab-ID`)
       http/web/             toutes les pages : render.go (Page, ActivePage, RenderPage), pages.go (/, /hello, /person, /node, /node/panel), static.go (assets sous /asset/), templates/ (layout, menu OOB, hello, nodePage, nodePanel, personPage)
       http/lightning/       ressources uniquement : handlers, DTO, templates HTMX embarqués (balance, channels, nodes, nodeInfo, uri, paymentRequest)
       http/user/            ressource uniquement : handlers, DTO, view model, templates (user.gohtml)
       grpc/lnd/             Gateway (client LND), fabrique de clients gRPC, résolution des connexions
       postgres/             connexion + repository des utilisateurs
       filesystem/           repository des nœuds (dossiers sous NODE_STORAGE)
-      sse/                  hub SSE + PaymentNotifier
+      sse/                  hub SSE, interface Bus + LocalBus, PaymentNotifier
+      nats/                 Bus sur NATS (core) : publication et abonnement `lp.notify.>`
     bootstrap/              composition root (câblage manuel) + deux routeurs (app, ops)
     shared/exception/       AppError (file:line + chaîne de causes)
     testsupport/            mocks + TestHarness
@@ -103,7 +107,7 @@ Règle de préfixe : une route est une « API » si elle expose des données ou 
 | Port | Variable | Contenu | Exposition |
 |------|----------|---------|------------|
 | app `8080` | `API_PORT` | pages, `/asset/`, `/node/panel`, API sous `/api/v1` (`/api/v1/lightning/*`, `/api/v1/users`, `/api/v1/stream-event`, `/api/v1/version`) | compose : `3000:8080` ; ingress `app-ingress` (service `api`, port `api`) |
-| ops `9090` | `API_OPS_PORT` | `/health`, `/ready`, `/metrics` | interne au cluster uniquement (probes, ServiceMonitor, port `ops`) ; non publié par compose ni par l'ingress |
+| ops `9090` | `API_OPS_PORT` | `/health`, `/ready`, `/metrics` | interne au cluster uniquement (probes, ServiceMonitor, port `ops`) ; non publié par compose ni par l'ingress. `/ready` dépend de NATS (voir « Notifications SSE ») |
 
 Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'autre, pour que `/ready` ne réponde pas avant que l'app écoute. Les deux routeurs partagent un registre Prometheus ; seul le routeur app compte les requêtes (`http_requests_total`), donc les sondes et les scrapes ne sont pas comptés. Sur le port app, `/health`, `/ready` et `/metrics` renvoient 404.
 
@@ -125,10 +129,10 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 | `/api/v1/lightning/channels` | GET | lister les canaux ouverts et en attente (`id`) ; JSON ou HTMX (`channels.gohtml`) |
 | `/api/v1/lightning/channel/close` | POST | fermer un canal (`id`, `channelPoint` `txid:index`, `force` optionnel, défaut `false`) ; `HX-Trigger: channel-closed` si succès. Pré-contrôle applicatif : canal inconnu, non fermable ou pair hors ligne (fermeture coopérative) -> 400 |
 | `/api/v1/lightning/invoice` | POST | créer une facture (`id`, `memo`, `amount`) |
-| `/api/v1/lightning/payment` | POST | payer une facture (`id`, `paymentRequest`), progression via SSE |
+| `/api/v1/lightning/payment` | POST | payer une facture (`id`, `paymentRequest`), progression via SSE vers l'onglet qui paie (`X-Tab-ID`), ou vers sa session à défaut |
 | `/api/v1/lightning/alias` | PUT | changer alias et couleur (`id`, `alias`, `color`) |
 | `/api/v1/users` | GET | liste des utilisateurs (démo) |
-| `/api/v1/stream-event` | GET | flux SSE (notifications de paiement) |
+| `/api/v1/stream-event?tab=` | GET | flux SSE de la session (cookie `lp_sid`) et de l'onglet (`tab`) ; événements `init`, `message`, `error` (voir « Notifications SSE ») |
 | `/api/v1/version` | GET | version (port app) |
 | `/health`, `/ready`, `/metrics` | GET | sondes et métriques Prometheus (port ops `9090` uniquement) |
 
@@ -216,14 +220,56 @@ Limites connues de la fermeture :
 ## Exemple de flux : paiement d'une facture
 ```
 POST /api/v1/lightning/payment
-  → http/lightning.HandleMakePayment        valide l'id (domain.ParseNodeID) et la requête
-  → application.ChannelService.Pay          appelle le port PaymentGateway
+  → http/lightning.HandleMakePayment        valide l'id (domain.ParseNodeID) et la requête ; destinataire = (cookie lp_sid, en-tête X-Tab-ID)
+  → application.ChannelService.Pay(recipient) appelle le port PaymentGateway
   → grpc/lnd.Gateway.PayInvoice             estime les frais (+20 %), ouvre le flux SendPaymentV2 vers LND
   ← 204 / message HTMX "Processing in progress"          (la requête HTTP se termine ici)
-  → port PaymentNotifier.Watch(progress)    ← sse.PaymentNotifier
-  → hub SSE : chaque PaymentUpdate est diffusé à tous les clients de /api/v1/stream-event
+  → port PaymentNotifier.Watch(recipient, progress)  ← sse.PaymentNotifier (goroutine sur l'instance qui a reçu la requête)
+  → Bus.Publish(Notification)               ← infra/nats.Bus (NATS_URL défini) ou sse.LocalBus
+  → chaque instance livre la notification aux clients de son hub SSE qui appartiennent à l'audience
 ```
 Le flux de paiement survit à la requête HTTP (contexte détaché avec `context.WithoutCancel`) ; la connexion gRPC est fermée à la fin du flux.
+
+## Notifications SSE
+
+Les notifications arrivent par `GET /api/v1/stream-event`, ouvert par l'extension `sse` de htmx dans le `<div>` de `layout.gohtml`. Chaque instance de l'API a son hub (`infra/sse.Hub`) qui garde les clients connectés à cette instance, identifiés par le couple `(sid, tab)`.
+
+### Audiences
+| Audience | Destinataires | Utilisée par |
+|----------|---------------|--------------|
+| `tab` (`sid` et `tab`) | un onglet d'un navigateur | paiement, si `X-Tab-ID` est un identifiant valide |
+| `session` (`sid`) | tous les onglets d'un navigateur | paiement sans `X-Tab-ID` valide |
+| `all` | tous les clients | aucune route aujourd'hui (tests) |
+
+Un onglet n'est jamais reconnu par son seul identifiant : un client reçoit une notification `tab` seulement si son cookie de session correspond aussi. Un client sans identifiant d'onglet ne reçoit que les audiences `session` et `all`.
+
+### Identifiants
+- **Cookie `lp_sid`** : identifie le navigateur, ce n'est pas une authentification. Il est posé par le middleware `common.WithSession` sur toutes les routes de l'application (pages, fragments, JSON, SSE, assets, 404), pas sur les routes ops. Valeur : 128 bits aléatoires en hexadécimal ; `HttpOnly`, `SameSite=Lax`, `Path=/`, sans `Expires` (durée de la session du navigateur), sans `Secure` (l'application est servie en HTTP). Un cookie absent ou invalide est remplacé.
+- **Identifiant d'onglet** : 128 bits aléatoires en hexadécimal, généré par `web.RenderPage` à chaque rendu complet de page. Le layout le met dans `sse-connect="/api/v1/stream-event?tab=…"` et dans `hx-headers` (`X-Tab-ID`) sur `<body>`, donc sur toutes les requêtes htmx. Une requête sans identifiant valide n'a pas d'audience `tab`. Recharger la page donne un nouvel identifiant, et le flux est rouvert avec.
+
+### Découpage de l'historique htmx
+Le bloc qui ouvre le flux SSE est placé **hors** de l'élément `hx-history-elt`, qui englobe l'en-tête, le menu, le toaster et `#result`. htmx ne restaure que le contenu intérieur de cet élément lors d'un retour arrière : le flux et son identifiant d'onglet restent donc ceux de la page courante. Sans ce découpage, un retour arrière (cache manqué, ou page restaurée depuis le cache d'historique) rouvrait le flux avec un autre identifiant, et l'onglet ne recevait plus ses paiements. Le cache d'historique (partagé par les onglets) ne contient pas d'identifiant d'onglet. Le rendu d'un retour arrière génère quand même un identifiant, ignoré par htmx. `integration/history_test.go` vérifie la structure du layout.
+
+### Événements
+- `init` : envoyé à l'ouverture du flux (le flux est enregistré dans le hub avant cet événement).
+- `message` : une mise à jour de paiement, rendue en HTML dans le bloc `sse-swap="message"`.
+- `error` : erreur du flux de paiement, texte `Error: <erreur>`, rendu dans un bloc distinct (`sse-swap="error"`), sous le dernier statut. Il est envoyé à la même audience que les mises à jour.
+- Un commentaire `: ping` est envoyé toutes les 25 s pour garder la connexion ouverte. Les retours à la ligne des valeurs sont remplacés par des espaces.
+
+Un client dont le tampon est plein (16 notifications en attente) ne reçoit pas la notification : elle est perdue et journalisée, le hub ne bloque jamais.
+
+### Bus : `LocalBus` ou NATS
+- `NATS_URL` vide (`go run`, tests) : `sse.LocalBus` livre directement au hub de l'instance. Une seule instance peut alors servir les notifications.
+- `NATS_URL` défini (compose, Kubernetes) : `infra/nats.Bus` publie sur NATS (core, sans persistance) et s'abonne à `lp.notify.>`. Chaque instance livre à ses clients ce qu'elle reçoit, y compris ses propres publications. Sujets : `lp.notify.all`, `lp.notify.session.<sid>`, `lp.notify.tab.<sid>.<tab>`. Le message est un JSON `{"audience":{"kind","sid","tab"},"event","data"}`.
+- Au démarrage, si NATS est injoignable, l'API s'arrête avec une erreur (code de sortie non nul). Ensuite, la connexion est rétablie sans limite de tentatives (`MaxReconnects(-1)`) ; les notifications publiées pendant la coupure sont perdues.
+- **`/ready`** (port ops) répond `503` tant que la connexion à NATS n'est pas `CONNECTED`, et `200` sinon. `/health` ne dépend pas de NATS. Conséquence : une panne de NATS retire **toutes** les instances de l'API du trafic (Kubernetes n'envoie plus de requêtes aux pods non prêts, via l'ingress aussi) : les pages et les écrans de nœuds ne répondent plus, pas seulement les notifications. Une coupure plus courte que le délai de sondage (3 échecs à 10 s par défaut) ne retire pas les pods.
+
+### Limites
+- Pas de persistance ni de rejeu : une notification n'atteint que les clients connectés au moment de la publication. Pas de `Last-Event-ID`.
+- NATS n'a ni authentification ni TLS (hors périmètre pour l'instant). Tout pod qui atteint `nats:4222` peut lire les notifications, avec leurs identifiants, et publier du HTML que la page insère.
+- Le texte d'erreur d'un paiement est inséré dans la page sans échappement HTML (comportement pré-existant).
+- La goroutine qui suit un paiement tourne sur l'instance qui a reçu la requête : si cette instance s'arrête, les notifications suivantes de ce paiement sont perdues (d'après le code, non testé sur le cluster).
+- Chaque instance reçoit toutes les notifications et filtre localement : acceptable à cette échelle.
 
 ## Base de données
 PostgreSQL, table `users` uniquement (données de démonstration). Migrations golang-migrate dans `migrations/`, exécutées au démarrage de l'API.

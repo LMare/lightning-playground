@@ -21,7 +21,8 @@ graph LR
     subgraph OUT["infra (adaptateurs sortants)"]
         GRPC["grpc/lnd<br/>Gateway"]
         FS["filesystem<br/>node repository"]
-        SSE["sse<br/>hub + PaymentNotifier"]
+        SSE["sse<br/>hub + PaymentNotifier + Bus"]
+        NATSB["nats<br/>Bus (core NATS)"]
         PG["postgres<br/>user repository"]
     end
 
@@ -35,6 +36,8 @@ graph LR
     UPORT -. implémenté par .-> PG
     GRPC -->|gRPC + macaroon| LND["LND nodes"]
     PG --> DB[("PostgreSQL")]
+    SSE --> NATSB
+    NATSB -->|pub/sub, si NATS_URL| NATSSRV[("NATS")]
     HC --> SSE
     BOOT["bootstrap<br/>(composition root)"] -.-> IN
     BOOT -.-> OUT

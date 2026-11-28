@@ -10,7 +10,7 @@
 │  │              Namespace: lightning-playground            │ │
 │  │                                                          │ │
 │  │  ┌─────────────────────────────────────────────────┐   │ │
-│  │  │  API Deployment (1 pod - 2 containers)          │   │ │
+│  │  │  API Deployment (2 pods - 2 containers)         │   │ │
 │  │  │  ├─ Container: api (app :8080, ops :9090)       │   │ │
 │  │  │  ├─ Container: sidecar (cert/secret mgmt)       │   │ │
 │  │  │  ├─ Volume: lnd-shared-data (emptyDir)          │   │ │
@@ -45,6 +45,13 @@
 │  │  └─────────────────────────────────────────────────┘   │ │
 │  │                                                          │ │
 │  │  ┌─────────────────────────────────────────────────┐   │ │
+│  │  │  NATS Deployment (1 pod, core NATS)             │   │ │
+│  │  │  ├─ Pod: nats-xxx (notifications SSE entre pods)│   │ │
+│  │  │  ├─ ConfigMap: nats-config (sans JetStream)     │   │ │
+│  │  │  └─ Service: nats (ClusterIP, port 4222)        │   │ │
+│  │  └─────────────────────────────────────────────────┘   │ │
+│  │                                                          │ │
+│  │  ┌─────────────────────────────────────────────────┐   │ │
 │  │  │  RBAC (Role-Based Access Control)               │   │ │
 │  │  │  ├─ ServiceAccount: api-service-account         │   │ │
 │  │  │  ├─ ServiceAccount: btcd-service-account        │   │ │
@@ -70,9 +77,10 @@
 | Aspect | Docker-Compose | Kubernetes |
 |--------|---|---|
 | **Interface** | Servie par l'API (port 8080, publié en 3000) | Servie par l'API, exposée par `app-ingress` (pas de service frontend) |
-| **API** | Single container | Deployment with sidecar (2 containers) |
+| **API** | Single container | Deployment with sidecar (2 containers, 2 replicas) |
 | **BTCD** | Service | StatefulSet + PVC (persistent blockchain) |
 | **LND** | 2 services | StatefulSet with 4 replicas (lnd-0, 1, 2, 3) |
+| **NATS** | Service `nats` (hors compose, rien publié) | Deployment (1 pod, sans volume) + Service `nats` (ClusterIP) |
 | **Réseau** | Docker bridge | Service DNS (lnd-0.lnd-headless.svc.cluster.local) |
 | **Volumes** | Named volumes | PersistentVolumeClaim (PVC) |
 | **Certificats** | Fichiers partagés | Kubernetes Secrets |
@@ -85,6 +93,10 @@
 ### 1. **Deployment** (Stateless)
 ```yaml
 # API (UI + API) - répliques identiques
+kind: Deployment
+replicas: 2
+
+# NATS - serveur de notifications (core NATS, sans état : pas de StatefulSet)
 kind: Deployment
 replicas: 1
 ```
@@ -108,7 +120,7 @@ replicas: 4  # lnd-0, lnd-1, lnd-2, lnd-3
 ### 3. **Service**
 ```yaml
 # Types utilisés:
-- ClusterIP (default) - api (ports `api` 8080 et `ops` 9090)
+- ClusterIP (default) - api (ports `api` 8080 et `ops` 9090), nats (port 4222)
 - Headless - btcd-headless, lnd-headless (DNS direct)
 ```
 
@@ -180,7 +192,7 @@ clusterIP: None  # Pas de load balancing, DNS direct
 **2. ClusterIP Service (Deployment)**
 ```yaml
 clusterIP: <auto>  # Load balancer sur pods
-# Utilisé pour: api, lndtower
+# Utilisé pour: api, nats, lndtower
 # Raison: Pods peuvent être remplacés, service IP reste stable
 ```
 
@@ -343,8 +355,11 @@ volumeMounts:
 ### Actuellement
 ```yaml
 # api-deployment.yaml
-replicas: 1  # Pas de scalabilité horizontale
-# Raison: SSE (Server-Sent Events) nécessite un broker (Redis/Kafka)
+replicas: 2  # Les notifications SSE passent par NATS (NATS_URL), pas par la mémoire d'un pod
+
+# nats (kubernetes/manifests/nats/)
+replicas: 1  # Un seul serveur NATS, sans clustering : une panne de NATS rend les pods API non prêts
+strategy: Recreate  # pas de rollout en parallèle : deux serveurs non groupés ne se voient pas
 
 # lnd-statefulset.yaml
 replicas: 4  # Peut scaler
@@ -352,12 +367,16 @@ replicas: 4  # Peut scaler
 # (Watchtower sera ajoutée plus tard)
 ```
 
+### Notifications entre les pods de l'API
+- Chaque pod API publie ses notifications sur NATS (`nats://nats.lightning-playground.svc.cluster.local:4222`, variable `NATS_URL` du conteneur `api`) et reçoit toutes celles du sujet `lp.notify.>` ; il livre ensuite à ses propres clients SSE. Aucune affinité de session n'est nécessaire à l'ingress : le flux SSE et la requête de paiement peuvent tomber sur des pods différents.
+- NATS est en core NATS : pas de volume, pas de persistance. Une notification n'est pas rejouée après une coupure.
+- Les sondes du pod API : `/health` (liveness) ne dépend pas de NATS ; `/ready` (readiness) répond 503 si NATS n'est pas connecté.
+- Le port de monitoring de NATS (8222, `/healthz`) sert aux sondes du Deployment NATS ; il n'est ni dans le Service ni dans l'ingress.
+- Le tag de l'image NATS est fixé dans `.env` (`NATS_TAG`) et dans `nats-deployment.yaml` : les deux doivent rester identiques.
+- Le Deployment NATS n'est pas un StatefulSet car il ne garde rien. Passer à JetStream demandera un StatefulSet avec ses `volumeClaimTemplates` dès le départ.
+
 ### Pour scaler l'API
-```yaml
-# Si vous ajoutiez un broker de messages:
-replicas: 3  # Plusieurs instances peuvent être déployées
-# Avec Redis/Kafka pour les SSE events
-```
+Tous les pods doivent pointer vers le même NATS (`NATS_URL`). Chaque pod reçoit toutes les notifications et les filtre : acceptable à cette échelle. Seuls 2 réplicas ont été vérifiés.
 
 ---
 
