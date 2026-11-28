@@ -45,10 +45,22 @@ func (n *PaymentNotifier) forward(audience Audience, progress port.PaymentProgre
 		}
 		if err != nil {
 			log.Printf("[ERROR] payment stream: %v", err)
-			n.publish(Notification{Audience: audience, Event: eventError, Data: fmt.Sprintf("Error: %s", err)})
+			n.publish(Notification{Audience: audience, Event: eventError, Level: LevelError, Data: fmt.Sprintf("Error: %s", err)})
 			return
 		}
-		n.publish(Notification{Audience: audience, Event: eventMessage, Data: encode(update)})
+		n.publish(Notification{Audience: audience, Event: eventMessage, Level: levelOf(update.Status), Data: encode(update)})
+	}
+}
+
+// levelOf follows the outcome of the payment; a payment that is not over is an information.
+func levelOf(status domain.PaymentStatus) Level {
+	switch status {
+	case domain.PaymentSucceeded:
+		return LevelSuccess
+	case domain.PaymentFailed:
+		return LevelError
+	default:
+		return LevelInfo
 	}
 }
 

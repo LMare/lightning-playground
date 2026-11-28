@@ -31,9 +31,19 @@ func (a Audience) includes(sid, tab string) bool {
 	}
 }
 
+// Level says how a notification is presented. Empty means info.
+type Level string
+
+const (
+	LevelInfo    Level = "info"
+	LevelSuccess Level = "success"
+	LevelError   Level = "error"
+)
+
 // Notification is one SSE event and the audience it is for.
 type Notification struct {
 	Audience Audience `json:"audience"`
 	Event    string   `json:"event"` // SSE event name
-	Data     string   `json:"data"`  // already encoded
+	Data     string   `json:"data"`  // plain text, rendered by the HTTP layer
+	Level    Level    `json:"level,omitempty"`
 }

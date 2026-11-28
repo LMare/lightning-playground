@@ -16,21 +16,18 @@
 </head>
 <body class="bg-base-200 min-h-screen flex flex-col items-center p-6" hx-headers='{"X-Tab-ID": "{{ .TabID }}"}'>
 
-	<!-- TODO : mettre dans le toaster ? -->
-	<!-- Outside hx-history-elt: back/forward must keep the stream, whose tab id is the one of hx-headers -->
+	<!-- Outside hx-history-elt: back/forward must keep the stream, whose tab id is the one of hx-headers,
+	     and must never restore a notification -->
 	<div hx-ext="sse" sse-connect="/api/v1/stream-event?tab={{ .TabID }}">
-	  <div sse-swap="message"></div>
-	  <div sse-swap="error"></div>
+		<!-- Every notification stacks here: the stream events and the out-of-band answers -->
+		<div id="notifications" sse-swap="message,error" hx-swap="beforeend"
+			aria-live="polite" aria-label="Notifications"
+			class="pointer-events-none fixed top-2 right-2 z-50 flex max-h-[calc(100vh-1rem)] w-[calc(100%-1rem)] max-w-[25rem] flex-col gap-2 overflow-y-auto p-2"></div>
 	</div>
 
 	<!-- Only this part is saved and restored by the htmx history -->
 	<div hx-history-elt class="flex flex-col items-center w-full flex-1">
 		<header class="flex flex-col items-center w-full">
-			<!-- Toaster container -->
-			<div class="fixed top-4 right-4 z-50 max-w-sm w-full">
-				 <div id="toaster"></div>
-			</div>
-
 			<h1 class="text-3xl font-bold mb-6">Lightning Playground</h1>
 
 			<div class="navbar bg-base-100 rounded-box" >
