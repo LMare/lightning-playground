@@ -194,6 +194,8 @@ This version allow to modify the alias and the color of the node LND by gRPC cal
 -------------------------------------------------------------------------------------------
 ## Working in progress
 
+Rapport pas à pas du pipeline ELT (où il en est, blocages et commandes de déploiement, exercices) : [docs-schema/ELT_PIPELINE.md](docs-schema/ELT_PIPELINE.md)
+
 StatefulSet: duckdb
   - [] container: duckdb-sql-server : execute and return des SQL request on the warehouse.duckdb
   - [X] container: duckdb-elt-service : mini server for the 
