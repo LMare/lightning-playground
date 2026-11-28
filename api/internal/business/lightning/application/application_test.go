@@ -105,10 +105,12 @@ func (fakeProgress) Close() error                        { return nil }
 func TestPay_HandsTheProgressToTheNotifier(t *testing.T) {
 	svc, _, payments, notifier := newChannelService()
 	progress := fakeProgress{}
+	recipient, err := domain.NewRecipient("session", "tab")
+	assert.NoError(t, err)
 	payments.On("PayInvoice", mock.Anything, domain.NodeID("n"), "lnbc1").Return(progress, nil)
-	notifier.On("Watch", progress).Return()
+	notifier.On("Watch", recipient, progress).Return()
 
-	assert.NoError(t, svc.Pay(context.Background(), "n", "lnbc1"))
+	assert.NoError(t, svc.Pay(context.Background(), recipient, "n", "lnbc1"))
 	notifier.AssertExpectations(t)
 }
 
@@ -116,6 +118,9 @@ func TestPay_GatewayErrorDoesNotNotify(t *testing.T) {
 	svc, _, payments, notifier := newChannelService()
 	payments.On("PayInvoice", mock.Anything, mock.Anything, mock.Anything).Return(nil, errors.New("boom"))
 
-	assert.Error(t, svc.Pay(context.Background(), "n", "lnbc1"))
-	notifier.AssertNotCalled(t, "Watch", mock.Anything)
+	recipient, err := domain.NewRecipient("session", "tab")
+	assert.NoError(t, err)
+
+	assert.Error(t, svc.Pay(context.Background(), recipient, "n", "lnbc1"))
+	notifier.AssertNotCalled(t, "Watch", mock.Anything, mock.Anything)
 }
