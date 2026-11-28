@@ -13,6 +13,14 @@ load-images:
 	for img in $$IMAGES; do \
 		kind load docker-image $$img --name $(CLUSTER); \
 	done
+	@# NATS is pulled, not built. "kind load docker-image" fails on a pulled multi-platform image
+	@# with the containerd image store, so only the host platform is saved and loaded as an archive.
+	@NATS_IMAGE=nats:$$(sed -n 's/^NATS_TAG=//p' .env); \
+	ARCHIVE=$$(mktemp); \
+	{ docker image inspect $$NATS_IMAGE >/dev/null 2>&1 || docker pull $$NATS_IMAGE; } && \
+	docker save --platform linux/$$(docker version --format '{{.Server.Arch}}') -o $$ARCHIVE $$NATS_IMAGE && \
+	kind load image-archive $$ARCHIVE --name $(CLUSTER); \
+	STATUS=$$?; rm -f $$ARCHIVE; exit $$STATUS
 
 create-cluster:
 	@if kind get clusters | grep -q $(CLUSTER); then \

@@ -26,6 +26,9 @@ spec:
       containers:
         - name: api
           image: LMare/lightning-playground-api:v0.3.1
+          env:
+            - name: NATS_URL
+              value: nats://nats.lightning-playground.svc.cluster.local:4222
           ports:
             - name: api-port
               containerPort: 8080

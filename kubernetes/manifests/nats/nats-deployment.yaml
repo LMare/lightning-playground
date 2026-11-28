@@ -1,0 +1,58 @@
+# NATS server used to fan out the SSE notifications between the api pods.
+# A Deployment because core NATS keeps no state. With JetStream, switch to a StatefulSet that has its
+# volumeClaimTemplates from the start: they cannot be added to an existing StatefulSet.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    author: LMare
+  labels:
+    app: nats
+  name: nats
+  namespace: lightning-playground
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # no clustering: two servers side by side during a rollout would not exchange messages
+  selector:
+    matchLabels:
+      app: nats
+  template:
+    metadata:
+      labels:
+        app: nats
+    spec:
+      volumes:
+        - name: nats-config
+          configMap:
+            name: nats-config
+      containers:
+        - name: nats
+          image: nats:2.15.3-alpine3.22 # keep in sync with NATS_TAG in .env
+          args: ["--config", "/etc/nats/nats.conf"]
+          ports:
+            - name: client-port
+              containerPort: 4222
+            - name: monitor-port # cluster-internal, not in the Service nor behind the ingress
+              containerPort: 8222
+          volumeMounts:
+            - name: nats-config
+              mountPath: /etc/nats
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor-port
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: monitor-port
+            initialDelaySeconds: 2
+            periodSeconds: 10
+      restartPolicy: Always

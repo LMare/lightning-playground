@@ -20,6 +20,7 @@ type Config struct {
 	LndDomain       string
 	Version         string
 	DSN             string
+	NATSURL         string // empty: no NATS, notifications stay in the process
 }
 
 var (
@@ -44,6 +45,7 @@ func Load() *Config {
 			LndDomain:       getEnv("LND_DOMAIN", "lnd-headless.lightning-playground.svc.cluster.local"),
 			Version:         getEnv("APP_VERSION", "0.1.0"),
 			DSN:             getEnv("POSTGRES_DSN", "postgres://user:password@localhost:5432/mydb?sslmode=disable"),
+			NATSURL:         getEnv("NATS_URL", ""),
 		}
 	})
 
