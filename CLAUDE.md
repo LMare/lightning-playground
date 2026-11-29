@@ -29,7 +29,7 @@ LND wallets must be created manually on first launch (`lncli --network=simnet cr
 
 ## Architecture
 
-Entrypoints: `api/cmd` (api binary: `main.go` + `migration.go`; it is the only web server: it serves the pages, the static assets, the HTMX fragments and the JSON), and `cmd/{sidecar-api,sidecar-btcd,sidecar-lnd}` (each its own image; sidecars live in `sidecar/` and handle file/Kubernetes concerns such as macaroon/cert sharing). There is no frontend service any more. `config.go` at the repo root is the shared env-driven `Config` (`.env`).
+Entrypoints: `api/cmd` (api binary: `main.go` + `migration.go`; it is the only web server: it serves the pages, the static assets, the HTMX fragments and the JSON), and `cmd/{sidecar-api,sidecar-btcd,sidecar-lnd}` (each its own image; sidecars live in `sidecar/` and handle file/Kubernetes concerns such as macaroon/cert sharing; `sidecar-btcd mine` is the periodic miner, see `sidecar/miner/`). There is no frontend service any more. `config.go` at the repo root is the shared env-driven `Config` (`.env`).
 
 Two listeners in the api binary: the **app** port `API_PORT` (8080; pages, `/asset/`, `/node/panel`, and the API under `/api/v1/` (`/api/v1/lightning/*`, `/api/v1/users`, `/api/v1/stream-event`, `/api/v1/version`); the only one behind the ingress and published by compose) and the **ops** port `API_OPS_PORT` (9090; `/health`, `/ready`, `/metrics`; cluster-internal, not published, not exposed by the ingress; `/ready` answers 503 while the NATS connection is down, when `NATS_URL` is set). Both routers share one Prometheus registry; only the app router is instrumented.
 
