@@ -40,7 +40,7 @@ TODO :
 Be able to do a little web application to interract with and a lightning serveur running on simnet
 
 ## Disclaimer
-This is an educational playground for the simnet test network. It is not for real funds: do not run it on mainnet or with bitcoin of value. It has no authentication, no CSRF protection, no rate limiting and no security review. The software is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)).
+This is an educational playground for the simnet test network. It is not for real funds: do not run it on mainnet or with bitcoin of value (this is a recommendation, not a license restriction: the MIT License governs use). It has no authentication, no CSRF protection, no rate limiting and no security review. The software is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)).
 
 ## Checking the prerequis
 ```bash
@@ -389,4 +389,4 @@ This project is released under the MIT License, see the [LICENSE](LICENSE) file.
 
 ### Third-party notices
 
-The protocol definitions in `api/gRPC/*.proto` are vendored from [LND](https://github.com/lightningnetwork/lnd), and the Go stubs generated from them (`*.pb.go`) derive from them. LND is released under the MIT License, Copyright (c) Lightning Labs and The Lightning Network Developers.
+The protocol definitions in `api/gRPC/*.proto` are vendored from [LND](https://github.com/lightningnetwork/lnd), and the Go stubs generated from them (`*.pb.go`) derive from them. LND is released under the MIT License, Copyright (C) 2015-2022 Lightning Labs and The Lightning Network Developers. The full notice and permission text is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
