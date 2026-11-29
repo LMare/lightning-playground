@@ -9,8 +9,14 @@
 2. installation des plugins go pour protoc
     go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
     go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
-3. télécharger des fichier *.proto ex : https://github.com/lightningnetwork/lnd/tree/master/lnrpc
-4. générer les clients go : protoc --go_out=. --go-grpc_out=. lightning.proto (also router.proto, stateservice.proto, walletunlocker.proto)
+3. télécharger les fichiers *.proto, tous depuis le même tag que l'image LND utilisée (`LND_TAG` dans `.env`) : https://github.com/lightningnetwork/lnd/tree/v0.21.8-beta/lnrpc
+   (`lightning.proto`, `stateservice.proto`, `walletunlocker.proto`, `routerrpc/router.proto`, `peersrpc/peers.proto`) et les placer dans `api/gRPC/`
+4. générer les clients go, depuis `api/gRPC/` :
+   ```bash
+   protoc --go_out=. --go-grpc_out=. lightning.proto stateservice.proto walletunlocker.proto
+   L=github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc
+   protoc --go_out=. --go-grpc_out=. --go_opt=Mlightning.proto=$L --go-grpc_opt=Mlightning.proto=$L router.proto peers.proto
+   ```
 
 
 **Inclure external lib :**

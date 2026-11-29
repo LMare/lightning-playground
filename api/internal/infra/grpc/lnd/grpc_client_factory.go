@@ -7,6 +7,7 @@ import (
 	"os"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
+	peersrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/peersrpc"
 	routerrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/routerrpc"
 	exception "github.com/Lmare/lightning-playground/api/internal/shared/exception"
 	"google.golang.org/grpc"
@@ -31,6 +32,7 @@ type GrpcClient interface {
 	GetRouterClient() routerrpc.RouterClient
 	GetStateClient() lnrpc.StateClient
 	GetWalletUnlockerClient() lnrpc.WalletUnlockerClient
+	GetPeersClient() peersrpc.PeersClient
 	Close() error
 }
 
@@ -52,6 +54,7 @@ func (f *grpcClientFactoryImpl) NewClient(dataClient NodeConnection) (GrpcClient
 		routerClient:    routerrpc.NewRouterClient(conn),
 		stateClient:     lnrpc.NewStateClient(conn),
 		unlockerClient:  lnrpc.NewWalletUnlockerClient(conn),
+		peersClient:     peersrpc.NewPeersClient(conn),
 		conn:            conn,
 	}, nil
 }
@@ -117,6 +120,7 @@ type grpcClientImpl struct {
 	routerClient    routerrpc.RouterClient
 	stateClient     lnrpc.StateClient
 	unlockerClient  lnrpc.WalletUnlockerClient
+	peersClient     peersrpc.PeersClient
 	conn            *grpc.ClientConn
 }
 
@@ -138,6 +142,11 @@ func (f *grpcClientImpl) GetStateClient() lnrpc.StateClient {
 // GetWalletUnlockerClient returns the WalletUnlocker RPC client.
 func (f *grpcClientImpl) GetWalletUnlockerClient() lnrpc.WalletUnlockerClient {
 	return f.unlockerClient
+}
+
+// GetPeersClient returns the Peers RPC client.
+func (f *grpcClientImpl) GetPeersClient() peersrpc.PeersClient {
+	return f.peersClient
 }
 
 // Close the gRPC connection

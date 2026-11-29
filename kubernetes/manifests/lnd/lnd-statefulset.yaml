@@ -37,7 +37,7 @@ spec:
             - --rpclisten=0.0.0.0:10009
             - --externalip="$(LND_DOMAIN):9735"
             - --tlsextradomain=$(LND_DOMAIN)
-          image: LMare/lnd:v0.20.0-beta-custom
+          image: lightninglabs/lnd:v0.21.8-beta
           name: lnd
           volumeMounts:
             - name: lnd-data

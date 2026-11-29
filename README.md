@@ -62,6 +62,8 @@ Go to : http://lightning-playground.local/ (Kubernetes)
 
 The api serves the web interface itself (no separate frontend service). Its app port (8080) is published as `3000` by docker compose and routed by the `app-ingress`; the ops port (9090: `/health`, `/ready`, `/metrics`) is cluster-internal and not published.
 
+**Upgrading an existing deployment to the official LND image (one-way):** back up the LND volumes first, see [Upgrading LND (one-way)](#upgrading-lnd-one-way), before any `make deploy` or `docker compose up`.
+
 **Upgrading an existing Kubernetes cluster (one time):** the `frontend` deployment, service and ingress were removed. `kubectl apply -R` does not delete removed resources, so run once:
 ```bash
 kubectl delete deploy/frontend svc/frontend ingress/frontend-ingress -n lightning-playground
@@ -186,7 +188,13 @@ kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 1
   4. Import the invoice on another node and pay-it
   5. List the channels of a node (open and pending) in the "Channels" section and close one of them:
      cooperatively by default, or by force (the funds then stay locked for the CSV delay).
-     A closing channel only completes once blocks are mined, as above.
+     A closing channel only completes once blocks are mined: since LND 0.21 a close needs 3 to 6 confirmations (depending on the channel capacity), so mine at least 6 blocks:
+```bash
+# Docker compose
+docker exec -it lightning-playground-btcd-1 btcctl --simnet generate 6
+# Kubernetes
+kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 6
+```
   6. Check the balance of a node in the "Balance" section: on-chain confirmed, unconfirmed and total, then the channel balances (local, remote, pending open, in-flight HTLCs). Each amount in sat also shows an approximate BTC value (2 decimals).
      The balance is refreshed when a node is selected, after a channel is opened or closed, or with the ↻ button. The wallet must be unlocked.
 
@@ -196,5 +204,178 @@ kubectl scale statefulset lnd --replicas=5
 ```
 
 ## Note :
-The app works with a LND customised [LMare/lnd](https://github.com/LMare/lnd/tree/feature/gRPC-alias-color).
-This version allow to modify the alias and the color of the node LND by gRPC call.
+The app runs the official [`lightninglabs/lnd`](https://hub.docker.com/r/lightninglabs/lnd) image (v0.21.8-beta, tag `LND_TAG` in `.env` and image of `kubernetes/manifests/lnd/lnd-statefulset.yaml`).
+The alias and the color of a node are changed through the official gRPC call `peersrpc.Peers/UpdateNodeAnnouncement`. LND keeps them across restarts as long as `--alias` and `--color` are not set, so do not add these flags.
+
+## Upgrading LND (one-way)
+
+For an existing deployment running the former custom image `LMare/lnd:v0.20.0-beta-custom`. LND 0.21 migrates the node databases: **there is no downgrade without restoring a backup**, so the backup (step 3 on Kubernetes, step 1 with Docker compose) is mandatory. Do all the steps in order, and do not run `make deploy`, `make refresh-new-version` or `docker compose up` on the new version before the backup is done.
+
+The command blocks are for `bash`. Paste each backup or restore block as a whole: it runs in a subshell, and on failure it ends with a non-zero status and a `FAILED` or `nothing was deleted` message, without closing your terminal. The archives are written outside the repository, in `~/lnd-backups/`. They contain the wallets and macaroons: keep them private.
+
+### Kubernetes (kind)
+
+1. Before the upgrade, for each node (`lnd-0` to `lnd-3`; the wallet must be unlocked for `getinfo`), note `version`, `identity_pubkey`, `alias`, `color` and the channel counts:
+```bash
+kubectl exec lnd-0 -n lightning-playground -c lnd -- lncli --network=simnet getinfo
+```
+A node without a wallet (no `wallet.db`, currently `lnd-3`) cannot answer `getinfo` and cannot be unlocked unless a wallet is created (see [First launch](#first-launch)). Without a wallet, skip `getinfo`, the unlock and the wallet checks for that node. Its volume is still backed up.
+
+Record the images that are running (the rollback needs the previous tags, which may differ from the manifests of the repository) and list the volumes:
+```bash
+kubectl get deploy/api sts/lnd -n lightning-playground -o wide
+kubectl get pvc -n lightning-playground
+```
+Steps 3 and 7 cover the volumes `lnd-data-lnd-0` to `lnd-data-lnd-3`. If there are other `lnd-data-lnd-N` volumes (for example `lnd-data-lnd-4`, left by a former scale up), add their numbers to the `set --` line of both steps: otherwise a later scale up would migrate them without a backup.
+
+Check the data size and the free disk space (the migration needs room):
+```bash
+kubectl exec lnd-0 -n lightning-playground -c lnd -- du -sh /root/.lnd
+docker exec lightning-playground-control-plane df -h /var/local-path-provisioner
+```
+2. Stop all the nodes together, then wait until the pods are gone. Continue only if it prints `LND STOPPED`:
+```bash
+kubectl scale statefulset lnd -n lightning-playground --replicas=0 \
+  && kubectl wait --for=delete pod -l app=lnd -n lightning-playground --timeout=180s \
+  && echo "LND STOPPED" \
+  || { echo "LND NOT STOPPED: do not continue"; false; }
+```
+3. Back up all the volumes at the same moment. Each archive is written to a `.part` file and checked; the archives get their final name only if all of them succeed. An existing archive is never overwritten: if a former backup is there, move it away first and keep it (`mv ~/lnd-backups/kind ~/lnd-backups/kind-old`). Keep the image `LMare/lnd:v0.20.0-beta-custom` on your machine for a rollback.
+```bash
+(
+  set -- 0 1 2 3   # one number per lnd volume, same list as in step 7
+  NS=lightning-playground
+  NODE=lightning-playground-control-plane
+  B="$HOME/lnd-backups/kind"
+  umask 077
+  mkdir -p "$B" || { echo "BACKUP FAILED: cannot create $B"; exit 1; }
+  PODS=$(kubectl get pod -l app=lnd -n $NS -o name) && [ -z "$PODS" ] \
+    || { echo "BACKUP FAILED: LND is not stopped (step 2)"; exit 1; }
+  for i in "$@"; do
+    [ ! -e "$B/lnd-$i-backup.tgz" ] \
+      || { echo "BACKUP FAILED: $B/lnd-$i-backup.tgz already exists and is not overwritten"; exit 1; }
+  done
+  FAILED=no
+  for i in "$@"; do
+    PART="$B/lnd-$i-backup.tgz.part"
+    PV=$(kubectl get pvc lnd-data-lnd-$i -n $NS -o jsonpath='{.spec.volumeName}') && [ -n "$PV" ] \
+      && DIR=$(kubectl get pv "$PV" -o jsonpath='{.spec.local.path}{.spec.hostPath.path}') && [ -n "$DIR" ] \
+      && docker exec $NODE tar czf - -C "$DIR" . > "$PART" \
+      && tar tzf "$PART" ./tls.cert > /dev/null \
+      && echo "lnd-$i: archive checked" \
+      || { echo "lnd-$i: FAILED"; FAILED=yes; }
+  done
+  [ $FAILED = no ] || { echo "BACKUP FAILED: do not upgrade"; exit 1; }
+  for i in "$@"; do
+    mv "$B/lnd-$i-backup.tgz.part" "$B/lnd-$i-backup.tgz" || { echo "BACKUP FAILED: do not upgrade"; exit 1; }
+  done
+  ls -lh "$B"
+  echo "ALL $# BACKUPS OK"
+)
+```
+4. **Only if step 3 ended with `ALL 4 BACKUPS OK`** (one per volume of the list), build and roll out. This bumps the version, builds the api and the sidecars, loads the images (including `lightninglabs/lnd:v0.21.8-beta`) and deploys, which restarts the 4 lnd replicas on the new image:
+```bash
+make refresh-new-version
+```
+5. Follow the logs of each node and unlock each existing wallet from the app. Expect `version 0.21.8-beta`, the migrations applied after the unlock, and no `refusing to revert` error.
+```bash
+kubectl logs lnd-0 -n lightning-playground -c lnd -f
+```
+6. Check:
+   - M1: every node starts and reports 0.21.8 in its logs, and every node with a wallet unlocks from the app;
+   - M2: the pubkeys and the channels are unchanged;
+   - M3: changing the alias and the color from the node page updates the node list and the node info;
+   - M4: the alias and the color survive `kubectl delete pod lnd-0 -n lightning-playground` followed by an unlock;
+   - M5: saving unchanged alias and color again shows ✅;
+   - M6: a wrong unlock password still shows the "wrong password" error;
+   - M7: opening a channel, creating an invoice, paying it and closing cooperatively (mine at least 6 blocks) still work.
+7. Rollback, only if one of M1 to M5 fails. Restore **all** the volumes, never a subset: restoring a single node would replay an old channel state against its peers. This deletes the current content of the volumes. Nothing is deleted unless LND is stopped, every archive is valid and every volume directory is found.
+```bash
+(
+  set -- 0 1 2 3   # same list as in step 3
+  NS=lightning-playground
+  NODE=lightning-playground-control-plane
+  B="$HOME/lnd-backups/kind"
+  kubectl scale statefulset lnd -n $NS --replicas=0 \
+    && kubectl wait --for=delete pod -l app=lnd -n $NS --timeout=180s \
+    || { echo "LND is not stopped: nothing was deleted"; exit 1; }
+  DIRS=()
+  for i in "$@"; do
+    tar tzf "$B/lnd-$i-backup.tgz" ./tls.cert > /dev/null \
+      || { echo "lnd-$i: backup missing or invalid: nothing was deleted"; exit 1; }
+    PV=$(kubectl get pvc lnd-data-lnd-$i -n $NS -o jsonpath='{.spec.volumeName}') && [ -n "$PV" ] \
+      && DIR=$(kubectl get pv "$PV" -o jsonpath='{.spec.local.path}{.spec.hostPath.path}') && [ -n "$DIR" ] \
+      && docker exec $NODE test -d "$DIR" \
+      || { echo "lnd-$i: volume directory not found: nothing was deleted"; exit 1; }
+    DIRS[$i]="$DIR"
+  done
+  for i in "$@"; do
+    docker exec $NODE find "${DIRS[$i]}" -mindepth 1 -delete \
+      && docker exec -i $NODE tar xzf - -C "${DIRS[$i]}" < "$B/lnd-$i-backup.tgz" \
+      && echo "lnd-$i: restored" \
+      || { echo "lnd-$i: RESTORE FAILED: do not restart any node, fix the cause and run this block again"; exit 1; }
+  done
+  echo "ALL $# NODES RESTORED"
+)
+```
+**Restart no node before the block ends with `ALL 4 NODES RESTORED`** (one per volume of the list). Then set the image of `kubernetes/manifests/lnd/lnd-statefulset.yaml` back to `LMare/lnd:v0.20.0-beta-custom`, and the api and sidecar images of this manifest and of `kubernetes/manifests/api/api-deployment.yaml` back to the tags recorded in step 1. If the cluster no longer has an old image, load it (`kind load docker-image <image> --name lightning-playground`). Apply both manifests with `kubectl apply -f`. The blocks mined since the backup stay on btcd: in simnet the nodes rescan them, and channels closed on chain in the meantime show as closed.
+
+### Docker compose
+
+`docker compose up` with the new image applies the same one-way migration. Run these commands from the repository root. The volume names below assume the default project name `lightning-playground` (check with `docker volume ls`).
+
+1. Stop the containers and back up the three LND volumes. The archives get their final name only if all of them succeed, and an existing archive is never overwritten (move a former backup away first: `mv ~/lnd-backups/compose ~/lnd-backups/compose-old`):
+```bash
+(
+  B="$HOME/lnd-backups/compose"
+  umask 077
+  mkdir -p "$B" || { echo "BACKUP FAILED: cannot create $B"; exit 1; }
+  docker compose stop || { echo "BACKUP FAILED: the containers are not stopped"; exit 1; }
+  for v in lnd-0 lnd-1 tower; do
+    [ ! -e "$B/$v.tgz" ] || { echo "BACKUP FAILED: $B/$v.tgz already exists and is not overwritten"; exit 1; }
+  done
+  FAILED=no
+  for v in lnd-0 lnd-1 tower; do
+    VOL="lightning-playground_${v}_data"
+    # "volume inspect" first: "docker run -v" would silently create a missing volume
+    docker volume inspect "$VOL" > /dev/null \
+      && docker run --rm -v "$VOL":/d:ro alpine tar czf - -C /d . > "$B/$v.tgz.part" \
+      && tar tzf "$B/$v.tgz.part" ./tls.cert > /dev/null \
+      && echo "$v: archive checked" \
+      || { echo "$v: FAILED"; FAILED=yes; }
+  done
+  [ $FAILED = no ] || { echo "BACKUP FAILED: do not upgrade"; exit 1; }
+  for v in lnd-0 lnd-1 tower; do
+    mv "$B/$v.tgz.part" "$B/$v.tgz" || { echo "BACKUP FAILED: do not upgrade"; exit 1; }
+  done
+  ls -lh "$B"
+  echo "ALL 3 BACKUPS OK"
+)
+```
+2. **Only if step 1 ended with `ALL 3 BACKUPS OK`**, record the commit deployed before the upgrade, then update the checkout to the new version, build and start it:
+```bash
+git rev-parse HEAD | tee "$HOME/lnd-backups/compose/former-commit.txt"
+# update the checkout to the new version here (git pull, or git checkout of the new commit)
+docker buildx bake && docker compose up -d
+```
+3. Rollback. Restore the three volumes, never a subset. This deletes their current content; nothing is deleted unless the containers are stopped, the three archives are valid and the three volumes exist:
+```bash
+(
+  B="$HOME/lnd-backups/compose"
+  docker compose stop || { echo "the containers are not stopped: nothing was deleted"; exit 1; }
+  for v in lnd-0 lnd-1 tower; do
+    tar tzf "$B/$v.tgz" ./tls.cert > /dev/null \
+      && docker volume inspect "lightning-playground_${v}_data" > /dev/null \
+      || { echo "$v: backup or volume missing or invalid: nothing was deleted"; exit 1; }
+  done
+  for v in lnd-0 lnd-1 tower; do
+    VOL="lightning-playground_${v}_data"
+    docker run --rm -v "$VOL":/d alpine find /d -mindepth 1 -delete \
+      && docker run --rm -i -v "$VOL":/d alpine tar xzf - -C /d < "$B/$v.tgz" \
+      && echo "$v: restored" \
+      || { echo "$v: RESTORE FAILED: do not start the containers, fix the cause and run this block again"; exit 1; }
+  done
+  echo "ALL 3 VOLUMES RESTORED"
+)
+```
+**Start nothing before the block ends with `ALL 3 VOLUMES RESTORED`.** To keep the new api, set the three LND images of `docker-compose.yml` back to `LMare/lnd:v0.20.0-beta-custom` and run `docker compose up -d`. To get the former api back as well, check out the commit recorded in `~/lnd-backups/compose/former-commit.txt` (`git checkout "$(cat "$HOME/lnd-backups/compose/former-commit.txt")"`; it also restores the former LND images of `docker-compose.yml`), run `docker buildx bake api sidecars`, then `docker compose up -d`.

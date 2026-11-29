@@ -5,6 +5,7 @@ import (
 	"io"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
+	peersrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/peersrpc"
 	routerrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/routerrpc"
 	lnd "github.com/Lmare/lightning-playground/api/internal/infra/grpc/lnd"
 	"github.com/stretchr/testify/mock"
@@ -54,15 +55,15 @@ func (m *MockLightningClient) AddInvoice(ctx context.Context, in *lnrpc.Invoice,
 	return resp, args.Error(1)
 }
 
-func (m *MockLightningClient) SetAlias(ctx context.Context, in *lnrpc.SetAliasRequest, _ ...grpc.CallOption) (*lnrpc.SetAliasResponse, error) {
-	args := m.Called(ctx, in)
-	resp, _ := args.Get(0).(*lnrpc.SetAliasResponse)
-	return resp, args.Error(1)
+// MockPeersClient mocks the LND Peers service.
+type MockPeersClient struct {
+	peersrpc.PeersClient
+	mock.Mock
 }
 
-func (m *MockLightningClient) SetColor(ctx context.Context, in *lnrpc.SetColorRequest, _ ...grpc.CallOption) (*lnrpc.SetColorResponse, error) {
+func (m *MockPeersClient) UpdateNodeAnnouncement(ctx context.Context, in *peersrpc.NodeAnnouncementUpdateRequest, _ ...grpc.CallOption) (*peersrpc.NodeAnnouncementUpdateResponse, error) {
 	args := m.Called(ctx, in)
-	resp, _ := args.Get(0).(*lnrpc.SetColorResponse)
+	resp, _ := args.Get(0).(*peersrpc.NodeAnnouncementUpdateResponse)
 	return resp, args.Error(1)
 }
 
@@ -172,6 +173,8 @@ type GrpcClientFactoryMock struct {
 	StateByAddress map[string]*MockStateClient
 	// WalletUnlocker is the WalletUnlocker service mock.
 	WalletUnlocker *MockWalletUnlockerClient
+	// Peers is the Peers service mock.
+	Peers *MockPeersClient
 	// Connections records the connection info requested by the gateway.
 	Connections []lnd.NodeConnection
 	// Err makes NewClient fail when set.
@@ -179,7 +182,7 @@ type GrpcClientFactoryMock struct {
 }
 
 func NewGrpcClientFactoryMock() *GrpcClientFactoryMock {
-	return &GrpcClientFactoryMock{Lightning: &MockLightningClient{}, Router: &MockRouterClient{}, State: &MockStateClient{}, WalletUnlocker: &MockWalletUnlockerClient{}}
+	return &GrpcClientFactoryMock{Lightning: &MockLightningClient{}, Router: &MockRouterClient{}, State: &MockStateClient{}, WalletUnlocker: &MockWalletUnlockerClient{}, Peers: &MockPeersClient{}}
 }
 
 func (f *GrpcClientFactoryMock) NewClient(conn lnd.NodeConnection) (lnd.GrpcClient, error) {
@@ -191,7 +194,7 @@ func (f *GrpcClientFactoryMock) NewClient(conn lnd.NodeConnection) (lnd.GrpcClie
 	if st, ok := f.StateByAddress[conn.Address]; ok {
 		state = st
 	}
-	return &mockClient{lightning: f.Lightning, router: f.Router, state: state, unlocker: f.WalletUnlocker}, nil
+	return &mockClient{lightning: f.Lightning, router: f.Router, state: state, unlocker: f.WalletUnlocker, peers: f.Peers}, nil
 }
 
 type mockClient struct {
@@ -199,12 +202,14 @@ type mockClient struct {
 	router    routerrpc.RouterClient
 	state     lnrpc.StateClient
 	unlocker  lnrpc.WalletUnlockerClient
+	peers     peersrpc.PeersClient
 }
 
 func (c *mockClient) GetLightningClient() lnrpc.LightningClient           { return c.lightning }
 func (c *mockClient) GetRouterClient() routerrpc.RouterClient             { return c.router }
 func (c *mockClient) GetStateClient() lnrpc.StateClient                   { return c.state }
 func (c *mockClient) GetWalletUnlockerClient() lnrpc.WalletUnlockerClient { return c.unlocker }
+func (c *mockClient) GetPeersClient() peersrpc.PeersClient                { return c.peers }
 func (c *mockClient) Close() error                                        { return nil }
 
 var _ lnd.GrpcClientFactory = (*GrpcClientFactoryMock)(nil)

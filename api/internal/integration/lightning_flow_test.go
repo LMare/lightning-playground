@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
+	peersrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/peersrpc"
 	"github.com/Lmare/lightning-playground/api/internal/testsupport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -222,15 +223,15 @@ func TestCreateInvoice_JSON(t *testing.T) {
 
 func TestUpdateAlias(t *testing.T) {
 	h := testsupport.NewTestHarness()
-	h.GrpcFactory.Lightning.On("SetAlias", mock.Anything, mock.Anything).Return(&lnrpc.SetAliasResponse{}, nil)
-	h.GrpcFactory.Lightning.On("SetColor", mock.Anything, mock.Anything).Return(&lnrpc.SetColorResponse{}, nil)
+	h.GrpcFactory.Peers.On("UpdateNodeAnnouncement", mock.Anything, mock.Anything).Return(&peersrpc.NodeAnnouncementUpdateResponse{}, nil)
 
 	rr := do(h, http.MethodPut, "/api/v1/lightning/alias", url.Values{"id": {"lnd-0"}, "alias": {"bob"}, "color": {"#000000"}})
 	assert.Equal(t, http.StatusNoContent, rr.Code)
+	h.GrpcFactory.Peers.AssertExpectations(t)
 
 	// regression: a failing LND used to answer an error AND a success
 	h = testsupport.NewTestHarness()
-	h.GrpcFactory.Lightning.On("SetAlias", mock.Anything, mock.Anything).Return(nil, assert.AnError)
+	h.GrpcFactory.Peers.On("UpdateNodeAnnouncement", mock.Anything, mock.Anything).Return(nil, status.Error(codes.Unknown, "invalid color"))
 	rr = do(h, http.MethodPut, "/api/v1/lightning/alias", url.Values{"id": {"lnd-0"}, "alias": {"bob"}, "color": {"#000000"}})
 	assert.Equal(t, http.StatusInternalServerError, rr.Code)
 	assert.NotContains(t, rr.Body.String(), "success")

@@ -51,7 +51,7 @@ services:
       - ./btcd.conf:/root/.btcd/btcd.conf   # To simplify the cmd btcctl
 
   lnd-0:
-    image: LMare/lnd:${LND_TAG}
+    image: lightninglabs/lnd:${LND_TAG}
     hostname: lnd-0.lnd-headless.lightning-playground.svc.cluster.local
     depends_on:
       - btcd
@@ -75,7 +75,7 @@ services:
       - btcd_data:/root/.btcd       # pour avoir le certificat de btcd
 
   lnd-1:
-    image: LMare/lnd:${LND_TAG}
+    image: lightninglabs/lnd:${LND_TAG}
     hostname: lnd-1.lnd-headless.lightning-playground.svc.cluster.local
     depends_on:
       - btcd
@@ -99,7 +99,7 @@ services:
       - btcd_data:/root/.btcd
 
   lndtower:
-    image: LMare/lnd:${LND_TAG}
+    image: lightninglabs/lnd:${LND_TAG}
     hostname: lndtower
     command:
       - lnd

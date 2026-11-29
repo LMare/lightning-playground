@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
+	peersrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/peersrpc"
 	routerrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/routerrpc"
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/domain"
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/port"
@@ -124,6 +125,8 @@ func (g *Gateway) getInfo(ctx context.Context, id domain.NodeID) (*lnrpc.GetInfo
 	return resp, nil
 }
 
+// UpdateAppearance changes the alias and the color in a single node announcement update.
+// Sending the current values again is a success.
 func (g *Gateway) UpdateAppearance(ctx context.Context, id domain.NodeID, alias, color string) error {
 	client, err := g.open(id)
 	if err != nil {
@@ -131,13 +134,17 @@ func (g *Gateway) UpdateAppearance(ctx context.Context, id domain.NodeID, alias,
 	}
 	defer client.Close()
 
-	if _, err = client.GetLightningClient().SetAlias(ctx, &lnrpc.SetAliasRequest{Alias: alias}); err != nil {
-		return exception.NewError("cannot change the alias", err)
-	}
-	if _, err = client.GetLightningClient().SetColor(ctx, &lnrpc.SetColorRequest{Color: color}); err != nil {
-		return exception.NewError("cannot change the color", err)
+	_, err = client.GetPeersClient().UpdateNodeAnnouncement(ctx, &peersrpc.NodeAnnouncementUpdateRequest{Alias: alias, Color: color})
+	if err != nil && !isNoAnnouncementChange(err) {
+		return exception.NewError("cannot change the node announcement", err)
 	}
 	return nil
+}
+
+// isNoAnnouncementChange recognises the LND error text answered when no value differs
+// from the current node announcement. LND gives it no dedicated gRPC code.
+func isNoAnnouncementChange(err error) bool {
+	return strings.Contains(status.Convert(err).Message(), "unable to detect any new values to update the node announcement")
 }
 
 // ---------------- WalletGateway ----------------
