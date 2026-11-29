@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
-	"github.com/Lmare/lightning-playground/api/internal/business/user/domain"
 	"github.com/Lmare/lightning-playground/api/internal/testsupport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -24,21 +23,10 @@ func doHTMX(h *testsupport.TestHarness, method, path string, form url.Values) *h
 		req = httptest.NewRequest(method, path, nil)
 	}
 	req.Header.Set("HX-Request", "true")
+	req.AddCookie(h.AdminCookie())
 	rr := httptest.NewRecorder()
 	h.Router.ServeHTTP(rr, req)
 	return rr
-}
-
-func TestHTMX_ListUsers(t *testing.T) {
-	h := testsupport.NewTestHarness()
-	h.MockUserRepo.On("FindAll", mock.Anything).Return([]domain.UserModel{{Nom: "Doe", Prenom: "John", Age: 30}}, nil)
-
-	rr := doHTMX(h, http.MethodGet, "/api/v1/users", nil)
-
-	assert.Equal(t, http.StatusOK, rr.Code)
-	assert.Equal(t, "text/html", rr.Header().Get("Content-Type"))
-	assert.Contains(t, rr.Body.String(), ">Doe</td>")
-	assert.Contains(t, rr.Body.String(), ">John</td>")
 }
 
 func TestHTMX_ListNodes(t *testing.T) {

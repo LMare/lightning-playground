@@ -27,7 +27,7 @@ func TestListNodes_WalletStates(t *testing.T) {
 	inspector.On("GetWalletState", mock.Anything, domain.NodeID("lnd-3")).Return(domain.WalletRPCActive, nil)
 	inspector.On("GetSummary", mock.Anything, domain.NodeID("lnd-3")).Return(domain.NodeSummary{}, errors.New("boom"))
 
-	nodes, err := application.NewNodeService(repo, inspector, &testsupport.MockWalletGateway{}, &testsupport.MockNodeNotifier{}).ListNodes(context.Background())
+	nodes, err := application.NewNodeService(repo, inspector, &testsupport.MockWalletGateway{}, &testsupport.MockNodeNotifier{}).ListNodes(context.Background(), domain.AdminViewer())
 
 	assert.NoError(t, err)
 	assert.Equal(t, []domain.NodeSummary{
@@ -45,7 +45,7 @@ func TestListNodes_RepositoryError(t *testing.T) {
 	repo := &testsupport.MockNodeRepository{}
 	repo.On("GetNodesIds").Return([]string(nil), errors.New("no storage"))
 
-	_, err := application.NewNodeService(repo, &testsupport.MockNodeInspector{}, &testsupport.MockWalletGateway{}, &testsupport.MockNodeNotifier{}).ListNodes(context.Background())
+	_, err := application.NewNodeService(repo, &testsupport.MockNodeInspector{}, &testsupport.MockWalletGateway{}, &testsupport.MockNodeNotifier{}).ListNodes(context.Background(), domain.AdminViewer())
 
 	assert.Error(t, err)
 }

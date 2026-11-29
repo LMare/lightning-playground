@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -41,10 +42,19 @@ type sseClient struct {
 }
 
 // newSSEServer serves the application router on a real listener, needed to read a live stream.
+// Its client is signed in as the admin.
 func newSSEServer(t *testing.T, h *testsupport.TestHarness) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(h.Router)
 	t.Cleanup(srv.Close) // runs after the cleanups that disconnect the streams
+
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	base, err := url.Parse(srv.URL)
+	require.NoError(t, err)
+	admin := h.AdminCookie()
+	jar.SetCookies(base, []*http.Cookie{{Name: admin.Name, Value: admin.Value, Path: "/"}})
+	srv.Client().Jar = jar
 	return srv
 }
 

@@ -30,6 +30,7 @@ func getWithCookie(h *testsupport.TestHarness, path, rawCookie string) *httptest
 	if rawCookie != "" {
 		req.Header.Set("Cookie", rawCookie)
 	}
+	req.AddCookie(h.AdminCookie()) // appended to the raw header
 	rr := httptest.NewRecorder()
 	h.Router.ServeHTTP(rr, req)
 	return rr
@@ -138,7 +139,7 @@ func TestTab_FullPageRenderCarriesTheTabID(t *testing.T) {
 	h := testsupport.NewTestHarness()
 	seen := map[string]bool{}
 
-	for _, path := range []string{"/", "/hello", "/person", "/node"} {
+	for _, path := range []string{"/", "/hello", "/node"} {
 		for name, rr := range map[string]*httptest.ResponseRecorder{
 			"full":            doPlain(h, http.MethodGet, path, nil),
 			"full again":      doPlain(h, http.MethodGet, path, nil),
@@ -162,7 +163,7 @@ func TestTab_FullPageRenderCarriesTheTabID(t *testing.T) {
 func TestTab_HTMXPartialRenderDoesNotRenderTheTabID(t *testing.T) {
 	h := testsupport.NewTestHarness()
 
-	for _, path := range []string{"/", "/hello", "/person", "/node"} {
+	for _, path := range []string{"/", "/hello", "/node"} {
 		rr := doHTMX(h, http.MethodGet, path, nil)
 
 		require.Equal(t, http.StatusOK, rr.Code, path)

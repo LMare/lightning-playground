@@ -33,6 +33,7 @@ func doPlain(h *testsupport.TestHarness, method, path string, form url.Values) *
 	} else {
 		req = httptest.NewRequest(method, path, nil)
 	}
+	req.AddCookie(h.AdminCookie())
 	rr := httptest.NewRecorder()
 	h.Router.ServeHTTP(rr, req)
 	return rr
