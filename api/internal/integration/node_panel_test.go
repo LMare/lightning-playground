@@ -6,18 +6,23 @@ import (
 	"strings"
 	"testing"
 
+	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
 	"github.com/Lmare/lightning-playground/api/internal/testsupport"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/net/html"
 )
 
 var headingRe = regexp.MustCompile(`^h[1-6]$`)
 
-// panelOf renders the panel of lnd-0.
+// panelOf renders the panel of lnd-0, usable (server_active with a successful GetInfo): the
+// panel now makes one status read (GetAvailability) before deciding which content to render.
 func panelOf(t *testing.T) *html.Node {
 	t.Helper()
-	h := testsupport.NewTestHarness() // no mock: the panel makes no service call
+	h := testsupport.NewTestHarness()
+	h.GrpcFactory.State.On("GetState", mock.Anything, mock.Anything).Return(&lnrpc.GetStateResponse{State: lnrpc.WalletState_SERVER_ACTIVE}, nil)
+	h.GrpcFactory.Lightning.On("GetInfo", mock.Anything, mock.Anything).Return(&lnrpc.GetInfoResponse{}, nil)
 	rr := doHTMX(h, http.MethodGet, "/node/panel?id=lnd-0", nil)
 	require.Equal(t, http.StatusOK, rr.Code)
 	return parseHTML(t, rr.Body.String())

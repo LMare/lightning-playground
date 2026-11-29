@@ -163,7 +163,9 @@ func TestFragments_RGAA_Users(t *testing.T) {
 
 // 21
 func TestPanel_RendersSectionsAndForms(t *testing.T) {
-	h := testsupport.NewTestHarness() // no mock: the panel makes no service call
+	h := testsupport.NewTestHarness()
+	h.GrpcFactory.State.On("GetState", mock.Anything, mock.Anything).Return(&lnrpc.GetStateResponse{State: lnrpc.WalletState_SERVER_ACTIVE}, nil)
+	h.GrpcFactory.Lightning.On("GetInfo", mock.Anything, mock.Anything).Return(&lnrpc.GetInfoResponse{}, nil)
 
 	rr := doHTMX(h, http.MethodGet, "/node/panel?id=lnd-0", nil)
 

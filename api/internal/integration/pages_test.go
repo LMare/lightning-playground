@@ -188,10 +188,12 @@ var sseLinkRe = regexp.MustCompile(`\bsse-connect="([^"]+)"`)
 // 9: every hypermedia link rendered in a full page or in a fragment resolves to a registered route.
 func TestPages_EveryLinkResolves(t *testing.T) {
 	h := testsupport.NewTestHarness()
-	// answers for the fragments that are crawled and for handlers that reach their repository without prior validation
+	// answers for the fragments that are crawled and for handlers that reach their repository without prior validation.
+	// The panel needs a usable node (server_active with a successful GetInfo) to render its full
+	// set of links: a blocked panel exposes none of the balance/channels/nodeInfo/uri routes.
 	h.MockUserRepo.On("FindAll", mock.Anything).Return([]domain.UserModel{}, nil).Maybe()
 	h.MockNodeRepo.On("GetNodesIds").Return([]string{"lnd-0"}, nil).Maybe()
-	h.GrpcFactory.State.On("GetState", mock.Anything, mock.Anything).Return(&lnrpc.GetStateResponse{State: lnrpc.WalletState_LOCKED}, nil).Maybe()
+	h.GrpcFactory.State.On("GetState", mock.Anything, mock.Anything).Return(&lnrpc.GetStateResponse{State: lnrpc.WalletState_SERVER_ACTIVE}, nil).Maybe()
 	h.GrpcFactory.Lightning.On("GetInfo", mock.Anything, mock.Anything).Return(&lnrpc.GetInfoResponse{Alias: "alice", Color: "#ff0000"}, nil).Maybe()
 
 	type source struct{ name, body string }
@@ -239,7 +241,7 @@ func TestPages_EveryLinkResolves(t *testing.T) {
 	assert.GreaterOrEqual(t, links, 10, "the node screens should expose their hx-* links")
 	for _, want := range []string{
 		"GET /node/panel", "GET /api/v1/lightning/nodes", "GET /api/v1/lightning/nodeInfo", "GET /api/v1/lightning/uri", "GET /api/v1/lightning/balance",
-		"GET /api/v1/lightning/channels", "POST /api/v1/lightning/wallet/unlock", "PUT /api/v1/lightning/alias",
+		"GET /api/v1/lightning/channels", "POST /api/v1/lightning/wallet/unlock", "POST /api/v1/lightning/wallet/create", "PUT /api/v1/lightning/alias",
 		"POST /api/v1/lightning/peer", "POST /api/v1/lightning/channel", "POST /api/v1/lightning/invoice", "POST /api/v1/lightning/payment",
 		"GET /api/v1/users",
 	} {
