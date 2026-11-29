@@ -51,7 +51,7 @@ func (h *StreamHandler) HandleStreamEvent(response http.ResponseWriter, request 
 		case n := <-notifications:
 			data := template.HTMLEscapeString(n.Data)
 			if n.IsToast() {
-				rendered, err := RenderNotification(n.Level, n.Data)
+				rendered, err := RenderNotification(n.Level, n.Code, n.Data)
 				if err != nil {
 					LogException(err)
 					continue

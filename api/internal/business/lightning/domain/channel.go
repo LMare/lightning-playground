@@ -13,6 +13,8 @@ var (
 	ErrChannelNotFound     = errors.New("channel not found")
 	ErrChannelNotClosable  = errors.New("channel cannot be closed")
 	ErrChannelPeerOffline  = errors.New("channel peer is offline")
+	// ErrInsufficientFunds is returned when the on-chain balance cannot fund the channel.
+	ErrInsufficientFunds = errors.New("insufficient on-chain funds")
 )
 
 // ChannelPoint is the funding outpoint of a channel: "<txid hex>:<output index>".

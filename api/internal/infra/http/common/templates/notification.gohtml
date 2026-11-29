@@ -1,5 +1,5 @@
-{{define "notification"}}<div data-notification data-level="{{.Level}}"{{if eq .Level "error"}} role="alert"{{end}} class="pointer-events-auto flex items-start gap-2 rounded-box border-l-4 bg-base-100 p-3 text-sm shadow-lg {{if eq .Level "error"}}border-red-600{{else if eq .Level "success"}}border-green-600{{else}}border-sky-600{{end}}">
+{{define "notification"}}<div data-notification data-level="{{.Level}}"{{with .Code}} data-code="{{.}}"{{end}}{{if eq .Level "error"}} role="alert"{{end}} class="pointer-events-auto flex items-start gap-2 rounded-box border-l-4 bg-base-100 p-3 text-sm shadow-lg {{if eq .Level "error"}}border-red-600{{else if eq .Level "success"}}border-green-600{{else}}border-sky-600{{end}}">
 	<span aria-hidden="true">{{if eq .Level "error"}}❌{{else if eq .Level "success"}}✅{{else}}ℹ️{{end}}</span><span class="sr-only">{{if eq .Level "error"}}Error: {{else if eq .Level "success"}}Success: {{else}}Information: {{end}}</span>
-	<p class="min-w-0 flex-1 break-words">{{.Message}}</p>
+	<p class="min-w-0 flex-1 break-words" data-notification-message>{{.Message}}</p>
 	<button type="button" data-notification-close aria-label="Close notification" title="Close" class="px-1 text-gray-500 hover:text-gray-900">✕</button>
 </div>{{end}}

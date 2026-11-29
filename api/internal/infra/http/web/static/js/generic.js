@@ -78,16 +78,18 @@ document.addEventListener("close", function (evt) {
 }, true);
 
 /**
- * A notification closes by itself after 10 s, but not while it is hovered or focused.
+ * A notification closes by itself after 10 s, but not while it is hovered or focused. A
+ * notification can ask for a different lifetime with its data-lifetime attribute (in ms).
  */
 const NOTIFICATION_LIFETIME_MS = 10000;
 
 function autoClose(notification) {
+	const lifetime = Number(notification.dataset.lifetime) || NOTIFICATION_LIFETIME_MS;
 	let timer;
 	const stop = () => clearTimeout(timer);
 	const start = () => {
 		stop();
-		timer = setTimeout(() => notification.remove(), NOTIFICATION_LIFETIME_MS);
+		timer = setTimeout(() => notification.remove(), lifetime);
 	};
 	notification.addEventListener("mouseenter", stop);
 	notification.addEventListener("focusin", stop);
@@ -95,6 +97,21 @@ function autoClose(notification) {
 	notification.addEventListener("mouseleave", () => notification.matches(":focus-within") || start());
 	notification.addEventListener("focusout", () => notification.matches(":hover") || start());
 	start();
+}
+
+/**
+ * Clears every [data-clear-on] element whose space-separated code list contains the code carried
+ * by the notification (e.g. the invoice field on a successful payment).
+ */
+function clearFieldsOnCode(code) {
+	if (!code) {
+		return;
+	}
+	document.querySelectorAll("[data-clear-on]").forEach(function (field) {
+		if (field.dataset.clearOn.split(/\s+/).includes(code)) {
+			field.value = "";
+		}
+	});
 }
 
 // #notifications is never swapped: one observer covers every page of the tab
@@ -106,6 +123,45 @@ document.addEventListener("DOMContentLoaded", function () {
 	new MutationObserver((mutations) => mutations.forEach((mutation) => mutation.addedNodes.forEach((node) => {
 		if (node.matches?.("[data-notification]")) {
 			autoClose(node);
+			clearFieldsOnCode(node.dataset.code);
 		}
 	}))).observe(area, { childList: true });
 });
+
+/**
+ * Clones the client-side template of the level, fills in its message and lifetime, and appends it
+ * to #notifications, exactly as a server-rendered toast would (same markup, same auto-close).
+ */
+function showClientNotification(level, message, lifetimeMs) {
+	const area = document.getElementById("notifications");
+	const template = document.getElementById("notification-template-" + level);
+	if (!area || !template) {
+		return;
+	}
+	const clone = template.content.firstElementChild.cloneNode(true);
+	const messageHolder = clone.querySelector("[data-notification-message]");
+	if (messageHolder) {
+		messageHolder.textContent = message;
+	}
+	if (lifetimeMs) {
+		clone.dataset.lifetime = String(lifetimeMs);
+	}
+	area.appendChild(clone);
+}
+
+/**
+ * Copies text to the clipboard and shows a toast with the outcome (replaces alert()).
+ */
+function copy(text) {
+	if (!navigator.clipboard) {
+		showClientNotification("error", "Copy not supported on this browser.");
+		return;
+	}
+
+	navigator.clipboard.writeText(text)
+		.then(() => showClientNotification("info", "Copied to clipboard.", 2000))
+		.catch(err => {
+			console.error("Erreur de copie :", err);
+			showClientNotification("error", "Impossible to copy. Check the permissions or the browser.");
+		});
+}

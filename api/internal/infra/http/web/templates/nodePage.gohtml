@@ -116,24 +116,6 @@
 		document.getElementById("alias-display").style.display = "flex";
 	}
 
-	/*************************************** Common **********************************/
-
-	function copy(text) {
-		if (!navigator.clipboard) {
-			alert("Copy not supported on this browser.");
-			return;
-		}
-
-		navigator.clipboard.writeText(text)
-		.then(() => {
-			console.log("Copy !");
-		})
-		.catch(err => {
-			console.error("Erreur de copie :", err);
-			alert("Impossible to copy. Check the permissions or the browser.");
-		});
-	}
-
 	/*************************************** Invoice **********************************/
 	function resetInvoice() {
 		document.querySelector("#invoice-display").style.display = "none";

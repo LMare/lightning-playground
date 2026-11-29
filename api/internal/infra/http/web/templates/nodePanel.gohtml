@@ -106,7 +106,7 @@
 					class="flex flex-col gap-1">
 				<input type="hidden" name="id" value="{{.ID}}">
 				<label for="invoice-pay" class="text-base text-gray-700">Invoice</label>
-				<textarea name="paymentRequest" rows="4" id="invoice-pay" class="border px-2 py-1 rounded w-full"></textarea>
+				<textarea name="paymentRequest" rows="4" id="invoice-pay" data-clear-on="payment-succeeded" class="border px-2 py-1 rounded w-full"></textarea>
 				<div class="text-center">
 					<button type="submit" class="mt-2 border border-gray-300 p-1 rounded text-sm" aria-label="Pay invoice" title="Pay invoice">💸⚡</button>
 				</div>

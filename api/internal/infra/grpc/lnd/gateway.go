@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"strings"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
@@ -284,9 +285,18 @@ func (g *Gateway) AddPeer(ctx context.Context, id domain.NodeID, peer domain.Pee
 		Perm: true,
 	})
 	if err != nil {
-		return exception.NewError("Error on adding a peer", err)
+		return toDomainError("Error on adding a peer", err, connectPeerErrorRules)
 	}
 	return nil
+}
+
+// connectPeerErrorRules maps ConnectPeer error texts (lnd v0.20) to domain sentinels.
+var connectPeerErrorRules = []lndErrorRule{
+	{"already connected to peer", domain.ErrPeerAlreadyConnected},
+	{"connection refused", domain.ErrPeerUnreachable},
+	{"i/o timeout", domain.ErrPeerUnreachable},
+	{"no route to host", domain.ErrPeerUnreachable},
+	{"no such host", domain.ErrPeerUnreachable},
 }
 
 func (g *Gateway) OpenChannel(ctx context.Context, id domain.NodeID, peerPubKeyHex string, amountSat int64) error {
@@ -312,9 +322,15 @@ func (g *Gateway) OpenChannel(ctx context.Context, id domain.NodeID, peerPubKeyH
 		FeeRate:            1000, // nb sat by 1 000 000 of sat
 	})
 	if err != nil {
-		return exception.NewError("Error on opening a channel", err)
+		return toDomainError("Error on opening a channel", err, openChannelErrorRules)
 	}
 	return nil
+}
+
+// openChannelErrorRules maps OpenChannelSync error texts (lnd v0.20) to domain sentinels.
+var openChannelErrorRules = []lndErrorRule{
+	{"not enough witness outputs", domain.ErrInsufficientFunds},
+	{"is not online", domain.ErrPeerNotOnline},
 }
 
 func (g *Gateway) ListChannels(ctx context.Context, id domain.NodeID) ([]domain.Channel, error) {
@@ -455,9 +471,15 @@ func (g *Gateway) PayInvoice(ctx context.Context, id domain.NodeID, paymentReque
 	})
 	if err != nil {
 		client.Close()
-		return nil, exception.NewError("Error on sending payment", err)
+		return nil, toDomainError("Error on sending payment", err, paymentErrorRules)
 	}
 	return &paymentProgress{stream: stream, client: client}, nil
+}
+
+// paymentErrorRules maps SendPaymentV2/payment stream error texts (lnd v0.20) to domain sentinels.
+var paymentErrorRules = []lndErrorRule{
+	{"invoice expired", domain.ErrInvoiceExpired},
+	{"invoice is already paid", domain.ErrInvoiceAlreadyPaid},
 }
 
 // estimateFeeLimitMsat calls EstimateRouteFee and applies a margin/fallback
@@ -487,9 +509,36 @@ type paymentProgress struct {
 func (p *paymentProgress) Recv() (domain.PaymentUpdate, error) {
 	payment, err := p.stream.Recv()
 	if err != nil {
-		return domain.PaymentUpdate{}, err // io.EOF when finished
+		if err == io.EOF {
+			return domain.PaymentUpdate{}, err
+		}
+		return domain.PaymentUpdate{}, toDomainError("Error on receiving a payment update", err, paymentErrorRules)
 	}
-	return domain.PaymentUpdate{AmountSat: payment.GetValueSat(), Status: toPaymentStatus(payment.GetStatus())}, nil
+	return domain.PaymentUpdate{
+		AmountSat:     payment.GetValueSat(),
+		Status:        toPaymentStatus(payment.GetStatus()),
+		FailureReason: toPaymentFailureReason(payment.GetFailureReason()),
+	}, nil
+}
+
+// toPaymentFailureReason maps lnrpc.PaymentFailureReason_* to domain.PaymentFailureReason.
+func toPaymentFailureReason(r lnrpc.PaymentFailureReason) domain.PaymentFailureReason {
+	switch r {
+	case lnrpc.PaymentFailureReason_FAILURE_REASON_TIMEOUT:
+		return domain.FailureReasonTimeout
+	case lnrpc.PaymentFailureReason_FAILURE_REASON_NO_ROUTE:
+		return domain.FailureReasonNoRoute
+	case lnrpc.PaymentFailureReason_FAILURE_REASON_ERROR:
+		return domain.FailureReasonError
+	case lnrpc.PaymentFailureReason_FAILURE_REASON_INCORRECT_PAYMENT_DETAILS:
+		return domain.FailureReasonIncorrectPaymentData
+	case lnrpc.PaymentFailureReason_FAILURE_REASON_INSUFFICIENT_BALANCE:
+		return domain.FailureReasonInsufficientBalance
+	case lnrpc.PaymentFailureReason_FAILURE_REASON_CANCELED:
+		return domain.FailureReasonCanceled
+	default:
+		return domain.FailureReasonNone
+	}
 }
 
 func (p *paymentProgress) Close() error { return p.client.Close() }

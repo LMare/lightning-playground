@@ -56,12 +56,12 @@ func HTMXResponse(response http.ResponseWriter, tmpl *template.Template, name st
 
 // return a response of success
 func HTMXMessageOk(response http.ResponseWriter, message string) {
-	HTMXResponse(response, messageTemplates, "success.gohtml", newNotificationView(sse.LevelSuccess, message))
+	HTMXResponse(response, messageTemplates, "success.gohtml", newNotificationView(sse.LevelSuccess, "", message))
 }
 
 // Returns an HTML error response
 func HtmxMessageKo(response http.ResponseWriter, message string) {
-	HTMXResponse(response, messageTemplates, "error.gohtml", newNotificationView(sse.LevelError, message))
+	HTMXResponse(response, messageTemplates, "error.gohtml", newNotificationView(sse.LevelError, "", message))
 }
 
 // return code 204
