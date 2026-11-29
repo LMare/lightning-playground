@@ -7,6 +7,7 @@ import (
 
 	natsbus "github.com/Lmare/lightning-playground/api/internal/infra/nats"
 	"github.com/Lmare/lightning-playground/api/internal/infra/sse"
+	"github.com/Lmare/lightning-playground/sidecar/miner"
 	"github.com/nats-io/nats-server/v2/server"
 	natsgo "github.com/nats-io/nats.go"
 	"github.com/stretchr/testify/assert"
@@ -185,6 +186,39 @@ func TestBus_CodeRoundTrip(t *testing.T) {
 	withoutCode := sse.Notification{Audience: sse.Audience{Kind: sse.AudienceAll}, Event: "message", Data: "plain"}
 	require.NoError(t, busA.Publish(withoutCode))
 	assertReceives(t, c, withoutCode)
+}
+
+// auto-mining case 1: a miner.NATSAnnouncer announces a mined block on lp.notify.all, in the
+// api's own notification wire format (event "message", level "info", code "block-mined"), and
+// every client of every api pod receives it. This guards against the sidecar's copy of the wire
+// format drifting from the api's own sse.Notification: the message is decoded by the real
+// Bus.Connect subscription, like any other notification.
+func TestBus_MinerAnnouncementReachesEveryPod(t *testing.T) {
+	url := startServer(t).ClientURL()
+	hubA, _ := newPod(t, url)
+	hubB, _ := newPod(t, url)
+	podA := register(t, hubA, "pod A", sidA, tab1)
+	podB := register(t, hubB, "pod B", sidB, tab1)
+	settle()
+
+	ann, err := miner.NewNATSAnnouncer(url)
+	require.NoError(t, err)
+
+	require.NoError(t, ann.Announce(miner.Block{Height: 42, Hash: "00000000deadbeef"}))
+
+	for _, c := range []client{podA, podB} {
+		select {
+		case got := <-c.ch:
+			assert.Equal(t, sse.Audience{Kind: sse.AudienceAll}, got.Audience, c.name)
+			assert.Equal(t, "message", got.Event, c.name)
+			assert.Equal(t, sse.LevelInfo, got.Level, c.name)
+			assert.Equal(t, sse.Code("block-mined"), got.Code, c.name)
+			assert.Contains(t, got.Data, "42", c.name)
+		case <-time.After(2 * time.Second):
+			assert.Fail(t, "notification not received", c.name)
+		}
+	}
+	assertSilent(t, podA, podB)
 }
 
 // nats-sse section 2: NATS unreachable at startup is an error, so that the api can fail fast.
