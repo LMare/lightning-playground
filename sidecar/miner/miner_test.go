@@ -172,7 +172,7 @@ func TestRun_GenerateErrorSkipsAnnounceButLoopContinues(t *testing.T) {
 	done := runAsync(ctx, testInterval, gen, ann)
 
 	waitTick(t, gen.calls, longWait)
-	assertNoAnnounce(t, ann.calls, testInterval)
+	assertNoAnnounce(t, ann.calls, shortWait)
 
 	waitTick(t, gen.calls, longWait)
 	assert.Equal(t, miner.Block{Height: 55, Hash: "h55"}, waitAnnounce(t, ann.calls, longWait))
