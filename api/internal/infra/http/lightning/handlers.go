@@ -148,6 +148,7 @@ func (h *Handler) HandleAddPeer(response http.ResponseWriter, request *http.Requ
 	}
 
 	if common.IsHTMX(request) {
+		response.Header().Set("HX-Trigger", "peer-added")
 		common.HTMXMessageOk(response, "Peer successfully added.")
 	} else {
 		common.OkNoContent(response)
@@ -177,6 +178,7 @@ func (h *Handler) HandleOpenChannel(response http.ResponseWriter, request *http.
 	}
 
 	if common.IsHTMX(request) {
+		response.Header().Set("HX-Trigger", "channel-opened")
 		common.HTMXMessageOk(response, "Channel successfully created.")
 	} else {
 		common.OkNoContent(response)

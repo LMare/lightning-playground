@@ -309,7 +309,8 @@ func TestSSE_PaymentStreamError(t *testing.T) {
 		pay(t, srv, sidA, header(tab1))
 
 		origin.expect(t, "message", "4242", "IN_FLIGHT")
-		origin.expect(t, "error", "boom bang")
+		failure := origin.nextNotification(t, "error", "error")
+		assert.Contains(t, textOf(failure), "boom bang")
 		assertSilent(t, origin, otherTab, otherBrowser)
 	})
 
@@ -326,7 +327,8 @@ func TestSSE_PaymentStreamError(t *testing.T) {
 
 		for _, c := range []*sseClient{first, second} {
 			c.expect(t, "message", "4242", "IN_FLIGHT")
-			c.expect(t, "error", "boom bang")
+			failure := c.nextNotification(t, "error", "error")
+			assert.Contains(t, textOf(failure), "boom bang")
 		}
 		assertSilent(t, first, second, otherBrowser)
 	})

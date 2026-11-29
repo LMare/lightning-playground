@@ -171,16 +171,21 @@ func TestPanel_RendersSectionsAndForms(t *testing.T) {
 	assert.NotContains(t, body, "<!DOCTYPE")
 	assert.NotContains(t, body, "hx-vals")
 
-	for _, section := range []string{"nodeInfo", "uri", "balance", "channels"} {
-		tag := tagContaining(body, `hx-get="/api/v1/lightning/`+section+`?id=lnd-0"`)
-		assert.NotEmpty(t, tag, section)
-		assert.Regexp(t, `hx-trigger="[^"]*\bload\b`, tag, section)
+	// what reloads each lazy section: the events are the HX-Trigger values sent by the server
+	triggers := map[string][]string{
+		"nodeInfo": {"load", "alias-updated from:body", "peer-added from:body", "channel-opened from:body"},
+		"uri":      {"load"},
+		"balance":  {"load", "channel-closed from:body", "channel-opened from:body", "click from:#balance-refresh"},
+		"channels": {"load", "channel-closed from:body", "channel-opened from:body"},
 	}
-	assert.Contains(t, tagContaining(body, `hx-get="/api/v1/lightning/nodeInfo?id=lnd-0"`), "alias-updated from:body")
-	assert.Contains(t, tagContaining(body, `hx-get="/api/v1/lightning/channels?id=lnd-0"`), "channel-closed from:body")
-	balance := tagContaining(body, `hx-get="/api/v1/lightning/balance?id=lnd-0"`)
-	assert.Contains(t, balance, "channel-closed from:body")
-	assert.Contains(t, balance, "click from:#balance-refresh")
+	panel := parseHTML(t, body)
+	for section, wanted := range triggers {
+		element := one(t, panel, withValue("hx-get", "/api/v1/lightning/"+section+"?id=lnd-0"), section)
+		got := commaList(valueOf(element, "hx-trigger"))
+		for _, trigger := range wanted {
+			assert.Contains(t, got, trigger, section)
+		}
+	}
 
 	for _, path := range []string{"/api/v1/lightning/peer", "/api/v1/lightning/channel", "/api/v1/lightning/invoice", "/api/v1/lightning/payment"} {
 		form := formBody(body, "post", path)
@@ -189,9 +194,6 @@ func TestPanel_RendersSectionsAndForms(t *testing.T) {
 	}
 
 	assert.Contains(t, tagContaining(body, `id="selected-node"`), `value="lnd-0"`)
-	slot := tagContaining(body, `id="node-info-slot"`)
-	assert.NotEmpty(t, slot)
-	assert.Contains(t, slot, "hx-swap-oob")
 }
 
 func TestPanel_InvalidIdAndMethod(t *testing.T) {

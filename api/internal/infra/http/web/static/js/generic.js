@@ -34,12 +34,60 @@ document.addEventListener("htmx:confirm", function (evt) {
 });
 
 /**
- * Closes the unlock dialog of the node page once a wallet is unlocked (HX-Trigger sent by the server).
- * Registered once here, not on every navigation.
+ * Delegated clicks: close a notification, open a dialog.
  */
-document.addEventListener("wallet-unlocked", function () {
-	const dialog = document.getElementById("unlock-dialog");
-	if (dialog && dialog.open) {
-		dialog.close();
+document.addEventListener("click", function (evt) {
+	const closer = evt.target.closest("[data-notification-close]");
+	if (closer) {
+		closer.closest("[data-notification]")?.remove();
+		return;
 	}
+	const opener = evt.target.closest("[data-open-dialog]");
+	if (opener) {
+		document.getElementById(opener.dataset.openDialog)?.showModal();
+	}
+});
+
+/**
+ * A modal dialog hides the notifications behind its backdrop: close it once its request is over,
+ * success or failure (the form keeps its values unless it resets itself).
+ */
+document.addEventListener("htmx:afterRequest", function (evt) {
+	const elt = evt.detail.elt;
+	if (elt.matches("form")) {
+		elt.closest("dialog[open]")?.close();
+	}
+});
+
+/**
+ * A notification closes by itself after 10 s, but not while it is hovered or focused.
+ */
+const NOTIFICATION_LIFETIME_MS = 10000;
+
+function autoClose(notification) {
+	let timer;
+	const stop = () => clearTimeout(timer);
+	const start = () => {
+		stop();
+		timer = setTimeout(() => notification.remove(), NOTIFICATION_LIFETIME_MS);
+	};
+	notification.addEventListener("mouseenter", stop);
+	notification.addEventListener("focusin", stop);
+	// leaving one way does not restart the timer while the other still holds
+	notification.addEventListener("mouseleave", () => notification.matches(":focus-within") || start());
+	notification.addEventListener("focusout", () => notification.matches(":hover") || start());
+	start();
+}
+
+// #notifications is never swapped: one observer covers every page of the tab
+document.addEventListener("DOMContentLoaded", function () {
+	const area = document.getElementById("notifications");
+	if (!area) {
+		return;
+	}
+	new MutationObserver((mutations) => mutations.forEach((mutation) => mutation.addedNodes.forEach((node) => {
+		if (node.matches?.("[data-notification]")) {
+			autoClose(node);
+		}
+	}))).observe(area, { childList: true });
 });
