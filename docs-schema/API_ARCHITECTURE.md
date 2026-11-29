@@ -116,7 +116,7 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 |-------|---------|-------------|
 | `/`, `/hello` | GET | page d'accueil (`web.HandleHome`, HTML uniquement) |
 | `/node` | GET | page des nœuds (`web.HandleNodePage`, HTML uniquement, liste chargée par `hx-get="/api/v1/lightning/nodes"`) |
-| `/node/panel?id=` | GET | fragment HTML du panneau d'un nœud (`web.HandleNodePanel`, HTML uniquement) ; une seule lecture d'état (`NodeService.GetAvailability`) ; si le nœud est `usable`, le panneau complet dont les sections se chargent ensuite, sinon un panneau bloqué (voir « Exemple de flux : déverrouillage du wallet ») ; `HX-Trigger: node-selected` ; id invalide → toast d'erreur |
+| `/node/panel?id=` | GET | fragment HTML du panneau d'un nœud (`web.HandleNodePanel`, HTML uniquement) ; une seule lecture d'état (`NodeService.GetAvailability`) ; si le nœud est `usable`, le panneau complet dont les sections se chargent ensuite, sinon un panneau bloqué (voir « Exemple de flux : déverrouillage du wallet ») ; `HX-Trigger-After-Swap: node-selected` (après le swap, pas avant : la liste des nœuds relit `#selected-node` et doit voir le nouveau panneau ; avec `HX-Trigger`, la sélection n'apparaissait qu'au clic suivant) ; id invalide → toast d'erreur, sans en-tête |
 | `/person` | GET | page des utilisateurs (`web.HandlePersonPage`, HTML uniquement) |
 | `/asset/...` | GET | assets statiques embarqués (JS, CSS, images) ; pas de listing de répertoire |
 | `/api/v1/lightning/nodes` | GET | liste de tous les nœuds avec l'état de leur wallet (`walletState`, libellé `walletLabel`) ; `?selected=` (HTMX) marque la ligne sélectionnée (`aria-current`) |
@@ -272,14 +272,17 @@ Le bloc qui ouvre le flux SSE, et la zone `#notifications` qui reçoit ses messa
 
 ### Événements
 - `init` : envoyé à l'ouverture du flux (le flux est enregistré dans le hub avant cet événement).
-- `message` : une mise à jour de paiement, envoyée comme notification HTML (voir « Rendu des notifications »). Niveau : `SUCCEEDED` → succès, `FAILED` → erreur, `INITIATED`, `IN_FLIGHT` et `UNKNOWN` → information.
-- `error` : erreur du flux de paiement, texte `Error: <erreur>`, envoyé comme notification d'erreur (`role="alert"`). Il est envoyé à la même audience que les mises à jour.
+- `message` : une mise à jour de paiement, envoyée comme notification HTML (voir « Rendu des notifications »). Niveau : `SUCCEEDED` → succès, `FAILED` → erreur, `INITIATED`, `IN_FLIGHT` et `UNKNOWN` → information. Code (`data-code`) : `SUCCEEDED` → `payment-succeeded`, `FAILED` → `payment-failed`, les autres statuts n'en ont pas. Le texte d'un `FAILED` ajoute la raison lisible à la ligne de résumé (`FailureReason`, p. ex. « insufficient balance », « no route to the destination », « timed out »).
+- `error` : erreur du flux de paiement, envoyée comme notification d'erreur (`role="alert"`, code `payment-failed`) à la même audience que les mises à jour. Le texte n'est jamais l'erreur brute du flux : « This invoice has expired. » ou « This invoice is already paid. » pour ces deux cas, « The payment failed. » pour les autres. L'erreur brute n'est que journalisée (voir « Erreurs »).
 - `node-state` : changement d'état d'un nœud (suivi de l'unlock ou de la création, voir « Exemple de flux : déverrouillage du wallet »). Audience `all`, donnée = l'id du nœud, texte brut échappé (pas une notification). Il est écouté par `#node-state-signal` (`layout.gohtml`), qui le transforme en événement de page `node-state-changed` (liste des nœuds, panneau bloqué).
 - Les événements `message` et `error` sont écoutés par le même élément `#notifications` (`sse-swap="message,error"`).
 - Un commentaire `: ping` est envoyé toutes les 25 s pour garder la connexion ouverte. Le HTML de chaque notification est ramené sur une seule ligne (retours à la ligne remplacés par des espaces) pour tenir dans une trame SSE.
 
 ### Rendu des notifications
-- Une notification est rendue par `common.RenderNotification(level, message)` à partir de `common/templates/notification.gohtml`. Les toasts HTTP (`HTMXMessageOk` / `HtmxMessageKo`, via `success.gohtml` et `error.gohtml`) et les messages SSE passent par ce même composant.
+- Une notification est rendue par `common.RenderNotification(level, code, message)` à partir de `common/templates/notification.gohtml`. Les toasts HTTP (`HTMXMessageOk` / `HtmxMessageKo`, via `success.gohtml` et `error.gohtml`, code vide) et les messages SSE (`stream_handler.go`, qui passe `Notification.Code`) passent par ce même composant.
+- Le code (`sse.Code`, vide si absent) est rendu en attribut `data-code` sur `[data-notification]`. Il est lisible par le client sans parser le texte. Codes actuels : `payment-succeeded` et `payment-failed` (voir « Événements »).
+- Action déclarative sur les codes : un élément `data-clear-on="<codes>"` (liste séparée par des espaces) est vidé quand une notification porte un de ces codes. `generic.js` (`clearFieldsOnCode`, appelé par l'observateur de `#notifications`) fait ce travail. Seul `#invoice-pay` (`nodePanel.gohtml`) l'utilise, avec `payment-succeeded` : la facture est vidée après un paiement réussi, et gardée après un échec pour être rejouée.
+- Le layout embarque deux `<template>` (`notification-template-info` et `notification-template-error`, rendus par `common.NotificationTemplate`) hors de `hx-history-elt`. `generic.js` (`showClientNotification`) les clone pour les toasts créés côté client : la copie dans le presse-papiers affiche « Copied to clipboard. » (info, 2 s) ou une erreur si l'API du presse-papiers est indisponible. Ces toasts n'ont pas de `data-code`.
 - Les toasts HTTP sont des éléments `hx-swap-oob="beforeend:#notifications"` ; ils s'empilent, le nouveau en bas.
 - `sse.Level` : `info` (défaut, aussi pour un niveau vide ou inconnu), `success`, `error`. Le champ `Data` d'une notification reste du texte brut : le HTML est produit au moment du rendu, et le message est échappé par `html/template`.
 - Une notification `error` porte `role="alert"` ; les autres n'en ont pas.
@@ -305,7 +308,6 @@ Un client dont le tampon est plein (16 notifications en attente) ne reçoit pas 
 ### Limites
 - Pas de persistance ni de rejeu : une notification n'atteint que les clients connectés au moment de la publication. Pas de `Last-Event-ID`.
 - NATS n'a ni authentification ni TLS (hors périmètre pour l'instant). Tout pod qui atteint `nats:4222` peut lire les notifications, avec leurs identifiants, et publier des notifications que les pages affichent (texte échappé, pas de HTML).
-- Le texte d'erreur d'un paiement est inséré dans la page sans échappement HTML (comportement pré-existant).
 - La goroutine qui suit un paiement tourne sur l'instance qui a reçu la requête : si cette instance s'arrête, les notifications suivantes de ce paiement sont perdues (d'après le code, non testé sur le cluster). Le suivi d'un unlock ou d'une création de wallet (`follow`) a la même limite, et s'arrête au bout de 2 min.
 - Chaque instance reçoit toutes les notifications et filtre localement : acceptable à cette échelle.
 
@@ -321,6 +323,17 @@ Connexion via `POSTGRES_DSN`. Déployée par Helm (Bitnami) sur Kubernetes (`mak
 ## Erreurs
 `exception.NewError(message, cause)` crée une `*AppError` qui mémorise `fichier:ligne` et la cause ; la chaîne s'affiche niveau par niveau
 dans les logs (`common.LogException`) et reste compatible avec `errors.Is` / `errors.As`.
+
+### Erreurs LND lisibles
+Le texte brut d'une erreur LND (gRPC) n'est jamais affiché. Chaque adaptateur LND le traduit en sentinelle du domaine, puis chaque présentateur (réponse HTTP ou notification SSE) en message lisible :
+- `grpc/lnd` (`gateway_errors.go`, `toDomainError` avec des tables `lndErrorRule` par opération) : recherche une sous-chaîne du message LND, la première qui correspond donne la sentinelle. Le texte LND reste dans le message journalisé, jamais dans la sentinelle.
+  - `AddPeer` : « already connected to peer » → `ErrPeerAlreadyConnected` ; « connection refused », « i/o timeout », « no route to host », « no such host » → `ErrPeerUnreachable`.
+  - `OpenChannel` : « not enough witness outputs » → `ErrInsufficientFunds` ; « is not online » → `ErrPeerNotOnline`.
+  - Paiement (`PayInvoice` et flux de suivi) : « invoice expired » → `ErrInvoiceExpired` ; « invoice is already paid » → `ErrInvoiceAlreadyPaid`. La fin normale du flux (`io.EOF`) n'est pas une erreur.
+- Réponse HTTP (`http/lightning/handlers.go`, `errorMessages` avec `userMessage`) : une sentinelle reconnue répond 400 avec le message lisible (toast ❌ en HTMX, même texte en texte brut hors HTMX). Une autre erreur garde son message générique et son statut (500).
+- Notification SSE (`sse/payment_notifier.go`, `paymentErrorMessage`) : expiration et facture déjà payée ont leur message ; toute autre erreur du flux donne « The payment failed. ». Une erreur de flux, reconnue ou non, ne montre jamais son texte brut.
+
+Pour ajouter une erreur : une ligne dans la table `lndErrorRule` de l'opération concernée, puis une ligne dans `errorMessages` si la réponse HTTP doit la nommer, ou un cas dans `paymentErrorMessage` pour une notification de paiement.
 
 ## Limites connues
 
