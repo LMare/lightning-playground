@@ -9,13 +9,14 @@ import (
 	lnd "github.com/Lmare/lightning-playground/api/internal/infra/grpc/lnd"
 )
 
-// FakeMacaroonStore is an in-memory lnd.OwnershipMacaroonStore with the rules of the real one: a
-// credential is only created, or removed as stale, while its account owns the node.
+// FakeMacaroonStore is an in-memory lnd.MacaroonStore with the rules of the real one: a credential
+// is only created, or removed as stale, while its account owns the node.
 type FakeMacaroonStore struct {
 	mu          sync.Mutex
 	accounts    *FakeAccountRepository
 	credentials map[string]lnd.NodeCredential // by owner
 	nextKey     uint64
+	deleteErr   error
 }
 
 // NewFakeMacaroonStore builds an empty store reading the ownership of the nodes from accounts.
@@ -58,9 +59,19 @@ func (s *FakeMacaroonStore) Save(_ context.Context, ownerID string, rootKeyID ui
 	return nil
 }
 
+// FailDelete makes every following Delete fail with err and keep the credential; nil restores it.
+func (s *FakeMacaroonStore) FailDelete(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.deleteErr = err
+}
+
 func (s *FakeMacaroonStore) Delete(_ context.Context, ownerID string) (lnd.NodeCredential, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.deleteErr != nil {
+		return lnd.NodeCredential{}, false, s.deleteErr
+	}
 	found, ok := s.credentials[ownerID]
 	delete(s.credentials, ownerID)
 	return found, ok, nil
@@ -77,4 +88,4 @@ func (s *FakeMacaroonStore) DeleteStale(ctx context.Context, ownerID string, nod
 	return found, true, nil
 }
 
-var _ lnd.OwnershipMacaroonStore = (*FakeMacaroonStore)(nil)
+var _ lnd.MacaroonStore = (*FakeMacaroonStore)(nil)

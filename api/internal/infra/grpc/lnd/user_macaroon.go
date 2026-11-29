@@ -42,23 +42,18 @@ type NodeCredential struct {
 	Macaroon  []byte // empty until baked
 }
 
-// MacaroonStore keeps one credential per user, shared by the api instances.
+// MacaroonStore keeps one credential per user, shared by the api instances. It knows who owns which
+// node, so that a request made on behalf of a former owner of a node cannot create or replace a
+// credential.
 type MacaroonStore interface {
 	// Reserve returns the credential of the owner; without one, it creates it for node with a root
-	// key id never used before. An existing one is returned as is, even for another node. A store
-	// knowing who owns which node creates none for a node the owner does not own
-	// (domain.ErrNodeForbidden).
+	// key id never used before, only while the owner owns node (domain.ErrNodeForbidden otherwise).
+	// An existing one is returned as is, even for another node.
 	Reserve(ctx context.Context, ownerID string, node domain.NodeID) (NodeCredential, error)
 	// Save stores the macaroon only if the credential of the owner still has rootKeyID.
 	Save(ctx context.Context, ownerID string, rootKeyID uint64, macaroon []byte) error
 	// Delete removes and returns the credential of the owner; false when there was none.
 	Delete(ctx context.Context, ownerID string) (NodeCredential, bool, error)
-}
-
-// OwnershipMacaroonStore is a MacaroonStore knowing who owns which node, so that a request made on
-// behalf of a former owner of a node cannot replace the credential of the current one.
-type OwnershipMacaroonStore interface {
-	MacaroonStore
 	// DeleteStale removes and returns the credential of the owner when it is for another node than
 	// node, and only while the owner owns node; false when nothing was removed.
 	DeleteStale(ctx context.Context, ownerID string, node domain.NodeID) (NodeCredential, bool, error)
@@ -118,11 +113,7 @@ func (g *Gateway) reserveCredential(ctx context.Context, ownerID string, id doma
 		return credential, err
 	}
 
-	deleteStale := func() (NodeCredential, bool, error) { return g.macaroons.Delete(ctx, ownerID) }
-	if store, ok := g.macaroons.(OwnershipMacaroonStore); ok {
-		deleteStale = func() (NodeCredential, bool, error) { return store.DeleteStale(ctx, ownerID, id) }
-	}
-	stale, found, err := deleteStale()
+	stale, found, err := g.macaroons.DeleteStale(ctx, ownerID, id)
 	if err != nil {
 		return NodeCredential{}, err
 	}

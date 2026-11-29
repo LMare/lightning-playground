@@ -22,7 +22,7 @@ type PostgresMacaroonStore struct {
 	db *sql.DB
 }
 
-var _ lnd.OwnershipMacaroonStore = (*PostgresMacaroonStore)(nil)
+var _ lnd.MacaroonStore = (*PostgresMacaroonStore)(nil)
 
 // NewPostgresMacaroonStore builds the macaroon store.
 func NewPostgresMacaroonStore(db *sql.DB) *PostgresMacaroonStore {
