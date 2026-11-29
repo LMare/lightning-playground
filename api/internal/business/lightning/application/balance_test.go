@@ -17,7 +17,7 @@ var sampleBalance = domain.Balance{
 
 func TestGetBalance_ReadyStatesDelegate(t *testing.T) {
 	for _, st := range []domain.WalletState{domain.WalletServerActive, domain.WalletRPCActive} {
-		svc, inspector, wallet := newUnlockService()
+		svc, inspector, wallet, _ := newUnlockService()
 		inspector.On("GetWalletState", mock.Anything, domain.NodeID("lnd-0")).Return(st, nil)
 		wallet.On("GetBalance", mock.Anything, domain.NodeID("lnd-0")).Return(sampleBalance, nil).Once()
 
@@ -31,7 +31,7 @@ func TestGetBalance_ReadyStatesDelegate(t *testing.T) {
 
 func TestGetBalance_NotReadyStates(t *testing.T) {
 	for _, st := range []domain.WalletState{domain.WalletLocked, domain.WalletNonExisting, domain.WalletUnlocked, domain.WalletWaitingToStart, domain.WalletUnknown} {
-		svc, inspector, wallet := newUnlockService()
+		svc, inspector, wallet, _ := newUnlockService()
 		inspector.On("GetWalletState", mock.Anything, mock.Anything).Return(st, nil)
 
 		_, err := svc.GetBalance(context.Background(), "lnd-0")
@@ -42,7 +42,7 @@ func TestGetBalance_NotReadyStates(t *testing.T) {
 }
 
 func TestGetBalance_StateError(t *testing.T) {
-	svc, inspector, wallet := newUnlockService()
+	svc, inspector, wallet, _ := newUnlockService()
 	boom := errors.New("unreachable")
 	inspector.On("GetWalletState", mock.Anything, mock.Anything).Return(domain.WalletState(""), boom)
 
@@ -54,7 +54,7 @@ func TestGetBalance_StateError(t *testing.T) {
 }
 
 func TestGetBalance_GatewayError(t *testing.T) {
-	svc, inspector, wallet := newUnlockService()
+	svc, inspector, wallet, _ := newUnlockService()
 	boom := errors.New("lnd down")
 	inspector.On("GetWalletState", mock.Anything, mock.Anything).Return(domain.WalletServerActive, nil)
 	wallet.On("GetBalance", mock.Anything, mock.Anything).Return(domain.Balance{}, boom)

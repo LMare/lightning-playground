@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -33,6 +34,13 @@ func seedWords() []string {
 
 func createForm(password, confirm string) url.Values {
 	return url.Values{"id": {"lnd-0"}, "password": {password}, "confirm": {confirm}}
+}
+
+// rowHTML returns the full <tr>...</tr> of the node row with the given id (opening tag and its
+// <td> children included), so the rendered wallet label can be inspected.
+func rowHTML(body, id string) string {
+	re := regexp.MustCompile(`(?s)<tr[^<>]*data-id="` + regexp.QuoteMeta(id) + `"[^<>]*>.*?</tr>`)
+	return re.FindString(body)
 }
 
 // mockWalletCreation stubs GenSeed and InitWallet for a successful creation, and the follow that
@@ -269,8 +277,9 @@ func TestNodeList_NoWalletRowHasACreateWalletButton(t *testing.T) {
 
 	body := doHTMX(h, http.MethodGet, "/api/v1/lightning/nodes", nil).Body.String()
 
-	row := rowTag(body, "lnd-0")
-	assert.Contains(t, row, "No wallet")
+	row := rowHTML(body, "lnd-0")
+	assert.Contains(t, row, `data-wallet-state="non_existing"`)
+	assert.Contains(t, row, "No wallet", "the row shows the wallet label to the user")
 	create := tagContaining(body, `data-create-wallet-id="lnd-0"`)
 	assert.NotEmpty(t, create, "a node without a wallet has a create-wallet button")
 }
