@@ -93,6 +93,21 @@ func TestHTMX_UriUsesTheTruncateHelper(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), "0123456...9abcdef@1.2.3.4:9735")
 }
 
+// ui-polish (I3), acceptance case 4: moving copy() out of nodePage.gohtml and into generic.js must
+// not change what the URI and payment-request fragments hand it: the escaped value itself.
+func TestHTMX_CopyButtons_UriAndPaymentRequest(t *testing.T) {
+	h := testsupport.NewTestHarness()
+	uri := "02ab@1.2.3.4:9735"
+	h.GrpcFactory.Lightning.On("GetInfo", mock.Anything, mock.Anything).Return(&lnrpc.GetInfoResponse{Uris: []string{uri}}, nil)
+	h.GrpcFactory.Lightning.On("AddInvoice", mock.Anything, mock.Anything).Return(&lnrpc.AddInvoiceResponse{PaymentRequest: "lnbc1"}, nil)
+
+	uriBody := doHTMX(h, http.MethodGet, "/api/v1/lightning/uri?id=lnd-0", nil).Body.String()
+	assert.Contains(t, uriBody, `onclick="copy('`+uri+`')"`)
+
+	invoiceBody := doHTMX(h, http.MethodPost, "/api/v1/lightning/invoice", url.Values{"id": {"lnd-0"}, "memo": {"m"}, "amount": {"10"}}).Body.String()
+	assert.Contains(t, invoiceBody, `onclick="copy('lnbc1')"`)
+}
+
 func TestHTMX_Messages(t *testing.T) {
 	h := testsupport.NewTestHarness()
 	h.GrpcFactory.Lightning.On("ConnectPeer", mock.Anything, mock.Anything).Return(&lnrpc.ConnectPeerResponse{}, nil)

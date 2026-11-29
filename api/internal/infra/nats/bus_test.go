@@ -169,6 +169,24 @@ func TestBus_IgnoresInvalidPayloads(t *testing.T) {
 	assertReceives(t, c, sent)
 }
 
+// ui-polish (I12), acceptance case 8: a notification's Code survives publish and deliver across
+// pods; a notification without a code (e.g. published by an older replica) still works.
+func TestBus_CodeRoundTrip(t *testing.T) {
+	url := startServer(t).ClientURL()
+	_, busA := newPod(t, url)
+	hubB, _ := newPod(t, url)
+	c := register(t, hubB, "pod B", sidA, tab1)
+	settle()
+
+	withCode := sse.Notification{Audience: sse.Audience{Kind: sse.AudienceAll}, Event: "message", Data: "paid", Level: sse.LevelSuccess, Code: sse.CodePaymentSucceeded}
+	require.NoError(t, busA.Publish(withCode))
+	assertReceives(t, c, withCode)
+
+	withoutCode := sse.Notification{Audience: sse.Audience{Kind: sse.AudienceAll}, Event: "message", Data: "plain"}
+	require.NoError(t, busA.Publish(withoutCode))
+	assertReceives(t, c, withoutCode)
+}
+
 // nats-sse section 2: NATS unreachable at startup is an error, so that the api can fail fast.
 func TestBus_ConnectFailsWhenTheServerIsUnreachable(t *testing.T) {
 	srv := startServer(t)

@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/Lmare/lightning-playground/api/internal/infra/http/common"
+	"github.com/Lmare/lightning-playground/api/internal/infra/sse"
 )
 
 //go:embed templates/*.gohtml
@@ -52,15 +53,31 @@ func RenderPage(w http.ResponseWriter, r *http.Request, page Page, tmpl *templat
 			http.Error(w, "Internal server error", http.StatusInternalServerError)
 			return
 		}
-	} else if err := templates.ExecuteTemplate(&out, "layout.gohtml", map[string]any{
-		"Title":      page.Title,
-		"ActivePage": page.ActivePage,
-		"Content":    template.HTML(body.String()),
-		"TabID":      common.NewAudienceID(),
-	}); err != nil {
-		log.Printf("[ERROR] rendering layout for %s: %v", name, err)
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
+	} else {
+		notificationInfo, err := common.NotificationTemplate(sse.LevelInfo)
+		if err != nil {
+			log.Printf("[ERROR] rendering notification templates for %s: %v", name, err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		notificationError, err := common.NotificationTemplate(sse.LevelError)
+		if err != nil {
+			log.Printf("[ERROR] rendering notification templates for %s: %v", name, err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
+		if err := templates.ExecuteTemplate(&out, "layout.gohtml", map[string]any{
+			"Title":             page.Title,
+			"ActivePage":        page.ActivePage,
+			"Content":           template.HTML(body.String()),
+			"TabID":             common.NewAudienceID(),
+			"NotificationInfo":  notificationInfo,
+			"NotificationError": notificationError,
+		}); err != nil {
+			log.Printf("[ERROR] rendering layout for %s: %v", name, err)
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

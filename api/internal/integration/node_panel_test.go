@@ -224,6 +224,16 @@ func TestPanel_DialogsHoldTheirForms(t *testing.T) {
 	}
 }
 
+// ui-polish (I12), acceptance case 7: a successful payment clears the invoice field so the next
+// one starts blank; a failed one keeps it so it can be replayed without retyping it.
+func TestPanel_InvoiceFieldClearsOnlyOnPaymentSucceeded(t *testing.T) {
+	field := one(t, panelOf(t), withID("invoice-pay"), "#invoice-pay")
+
+	codes := strings.Fields(valueOf(field, "data-clear-on"))
+	assert.Contains(t, codes, "payment-succeeded")
+	assert.NotContains(t, codes, "payment-failed")
+}
+
 // refonte-ihm case 12: the channel amount keeps its bounds.
 func TestPanel_ChannelAmountIsABoundedNumber(t *testing.T) {
 	amount := one(t, panelOf(t), withID("amount"), "#amount")

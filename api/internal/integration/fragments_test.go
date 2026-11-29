@@ -171,7 +171,10 @@ func TestPanel_RendersSectionsAndForms(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, rr.Code)
 	assert.Contains(t, rr.Header().Get("Content-Type"), "text/html")
-	assert.Contains(t, rr.Header().Get("HX-Trigger"), "node-selected")
+	// ui-polish (I5): the event must fire only after the swap, else the list reload (which reads
+	// #selected-node from the panel) races the panel's own swap and is one click behind.
+	assert.Empty(t, rr.Header().Get("HX-Trigger"), "node-selected must not fire before the swap")
+	assert.Contains(t, rr.Header().Get("HX-Trigger-After-Swap"), "node-selected")
 	body := rr.Body.String()
 	assert.NotContains(t, body, "<!DOCTYPE")
 	assert.NotContains(t, body, "hx-vals")
@@ -207,7 +210,9 @@ func TestPanel_InvalidIdAndMethod(t *testing.T) {
 	rr := doHTMX(h, http.MethodGet, "/node/panel?id="+url.QueryEscape("node!bad"), nil)
 	assert.Contains(t, rr.Body.String(), "❌")
 	assert.NotContains(t, rr.Body.String(), `id="selected-node"`)
+	// ui-polish (I5): an invalid id selects nothing, so neither header fires node-selected.
 	assert.Empty(t, rr.Header().Get("HX-Trigger"))
+	assert.Empty(t, rr.Header().Get("HX-Trigger-After-Swap"))
 
 	assert.Equal(t, http.StatusMethodNotAllowed, doHTMX(h, http.MethodPost, "/node/panel?id=lnd-0", url.Values{}).Code)
 }

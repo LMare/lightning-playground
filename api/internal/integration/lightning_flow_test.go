@@ -194,6 +194,32 @@ func TestAddPeer(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rr.Code)
 }
 
+// ui-polish (I11), acceptance case 16: an unreachable peer is a readable 400, not raw gRPC/network
+// text, on both the HTMX toast and the JSON error body.
+func TestAddPeer_UnreachablePeerIsReadable(t *testing.T) {
+	grpcErr := status.Error(codes.Unknown, "dial tcp 10.0.0.1:9735: connect: connection refused")
+	const want = "The peer could not be reached, check its URI."
+	form := url.Values{"id": {"lnd-0"}, "uri": {"02ab@10.0.0.1:9735"}}
+
+	h := testsupport.NewTestHarness()
+	h.GrpcFactory.Lightning.On("ConnectPeer", mock.Anything, mock.Anything).Return(nil, grpcErr)
+	htmx := doHTMX(h, http.MethodPost, "/api/v1/lightning/peer", form)
+	n := assertToast(t, htmx, "error")
+	assert.Contains(t, textOf(n), want)
+	for _, mustNot := range []string{"dial tcp", "rpc error"} {
+		assert.NotContains(t, htmx.Body.String(), mustNot)
+	}
+
+	h2 := testsupport.NewTestHarness()
+	h2.GrpcFactory.Lightning.On("ConnectPeer", mock.Anything, mock.Anything).Return(nil, grpcErr)
+	js := do(h2, http.MethodPost, "/api/v1/lightning/peer", form)
+	assert.Equal(t, http.StatusBadRequest, js.Code)
+	assert.Contains(t, js.Body.String(), want)
+	for _, mustNot := range []string{"dial tcp", "rpc error"} {
+		assert.NotContains(t, js.Body.String(), mustNot)
+	}
+}
+
 func TestOpenChannel_NonPositiveAmount(t *testing.T) {
 	h := testsupport.NewTestHarness()
 
@@ -209,6 +235,31 @@ func TestOpenChannel(t *testing.T) {
 	rr := do(h, http.MethodPost, "/api/v1/lightning/channel", url.Values{"id": {"lnd-0"}, "pubKey": {"02ab"}, "amount": {"1000"}})
 
 	assert.Equal(t, http.StatusNoContent, rr.Code)
+}
+
+// ui-polish (I11), acceptance case 17: a mapped funding error is a readable 400 with no raw text;
+// an unmapped one keeps today's 500.
+func TestOpenChannel_InsufficientFundsIsReadable(t *testing.T) {
+	h := testsupport.NewTestHarness()
+	h.GrpcFactory.Lightning.On("OpenChannelSync", mock.Anything, mock.Anything).
+		Return(nil, status.Error(codes.Unknown, "not enough witness outputs to create funding transaction"))
+
+	rr := doHTMX(h, http.MethodPost, "/api/v1/lightning/channel", url.Values{"id": {"lnd-0"}, "pubKey": {"02ab"}, "amount": {"1000"}})
+
+	n := assertToast(t, rr, "error")
+	assert.Contains(t, textOf(n), "Insufficient on-chain balance to open this channel.")
+	assert.NotContains(t, rr.Body.String(), "not enough witness outputs")
+}
+
+func TestOpenChannel_UnmappedErrorStays500(t *testing.T) {
+	h := testsupport.NewTestHarness()
+	h.GrpcFactory.Lightning.On("OpenChannelSync", mock.Anything, mock.Anything).
+		Return(nil, status.Error(codes.Unknown, "something unexpected"))
+
+	rr := do(h, http.MethodPost, "/api/v1/lightning/channel", url.Values{"id": {"lnd-0"}, "pubKey": {"02ab"}, "amount": {"1000"}})
+
+	assert.Equal(t, http.StatusInternalServerError, rr.Code)
+	assert.Contains(t, rr.Body.String(), "Fail to create the channel.")
 }
 
 func TestCreateInvoice_JSON(t *testing.T) {

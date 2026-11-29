@@ -40,7 +40,7 @@ func (h *Handler) HandleNodePanel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	availability := h.nodeService.GetAvailability(r.Context(), id)
-	w.Header().Set("HX-Trigger", "node-selected")
+	w.Header().Set("HX-Trigger-After-Swap", "node-selected")
 	common.HTMXResponse(w, templates, "nodePanel.gohtml", nodePanelView{ID: id.String(), Availability: string(availability)})
 }
 

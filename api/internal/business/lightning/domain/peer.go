@@ -1,6 +1,19 @@
 package domain
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
+
+var (
+	// ErrPeerUnreachable is returned when the peer's address cannot be dialed (network failure).
+	ErrPeerUnreachable = errors.New("peer unreachable")
+	// ErrPeerAlreadyConnected is returned when the node is already connected to the peer.
+	ErrPeerAlreadyConnected = errors.New("peer already connected")
+	// ErrPeerNotOnline is returned when the peer is reachable but not connected, a precondition for
+	// opening a channel with it.
+	ErrPeerNotOnline = errors.New("peer not online")
+)
 
 // PeerAddress is the address of a Lightning peer: "<pubkey>@<host:port>".
 type PeerAddress struct {

@@ -47,12 +47,24 @@ const (
 	LevelError   Level = "error"
 )
 
+// Code is a machine-readable outcome a client can react to (e.g. clearing a field), distinct from
+// the human-readable Data.
+type Code string
+
+const (
+	// CodePaymentSucceeded marks the notification of a SUCCEEDED payment update.
+	CodePaymentSucceeded Code = "payment-succeeded"
+	// CodePaymentFailed marks the notification of a FAILED payment update or a payment stream error.
+	CodePaymentFailed Code = "payment-failed"
+)
+
 // Notification is one SSE event and the audience it is for.
 type Notification struct {
 	Audience Audience `json:"audience"`
 	Event    string   `json:"event"` // SSE event name
 	Data     string   `json:"data"`  // plain text, rendered by the HTTP layer
 	Level    Level    `json:"level,omitempty"`
+	Code     Code     `json:"code,omitempty"`
 }
 
 // IsToast reports whether the notification is a message to show in the notification stack

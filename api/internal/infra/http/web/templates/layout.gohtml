@@ -68,5 +68,10 @@
 			</form>
 		</div>
 	</dialog>
+
+	<!-- Client-side notification templates: generic.js clones one when it needs to show a toast
+	     that was never rendered server-side (e.g. after a successful clipboard copy). -->
+	<template id="notification-template-info">{{ .NotificationInfo }}</template>
+	<template id="notification-template-error">{{ .NotificationError }}</template>
 </body>
 </html>

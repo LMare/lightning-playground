@@ -2,7 +2,6 @@ package sse
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"log"
 
@@ -39,10 +38,10 @@ func (n *PaymentNotifier) forward(audience Audience, progress port.PaymentProgre
 		}
 		if err != nil {
 			log.Printf("[ERROR] payment stream: %v", err)
-			n.publish(Notification{Audience: audience, Event: eventError, Level: LevelError, Data: fmt.Sprintf("Error: %s", err)})
+			n.publish(Notification{Audience: audience, Event: eventError, Level: LevelError, Code: CodePaymentFailed, Data: paymentErrorMessage(err)})
 			return
 		}
-		n.publish(Notification{Audience: audience, Event: eventMessage, Level: levelOf(update.Status), Data: encode(update)})
+		n.publish(Notification{Audience: audience, Event: eventMessage, Level: levelOf(update.Status), Code: codeOf(update.Status), Data: dataOf(update)})
 	}
 }
 
@@ -55,6 +54,58 @@ func levelOf(status domain.PaymentStatus) Level {
 		return LevelError
 	default:
 		return LevelInfo
+	}
+}
+
+// dataOf is the text shown for an update: the usual summary, plus the failure reason for FAILED.
+func dataOf(update domain.PaymentUpdate) string {
+	text := encode(update)
+	if update.Status == domain.PaymentFailed {
+		text += " — " + failureMessage(update.FailureReason)
+	}
+	return text
+}
+
+// codeOf gives the machine-readable outcome of a payment status, none while it is in progress.
+func codeOf(status domain.PaymentStatus) Code {
+	switch status {
+	case domain.PaymentSucceeded:
+		return CodePaymentSucceeded
+	case domain.PaymentFailed:
+		return CodePaymentFailed
+	default:
+		return ""
+	}
+}
+
+// paymentErrorMessage turns a payment stream error into a readable message; the raw error is only
+// logged, never shown, whatever it is (mapped or not).
+func paymentErrorMessage(err error) string {
+	switch {
+	case errors.Is(err, domain.ErrInvoiceExpired):
+		return "This invoice has expired."
+	case errors.Is(err, domain.ErrInvoiceAlreadyPaid):
+		return "This invoice is already paid."
+	default:
+		return "The payment failed."
+	}
+}
+
+// failureMessage explains a FAILED update from its failure reason.
+func failureMessage(reason domain.PaymentFailureReason) string {
+	switch reason {
+	case domain.FailureReasonInsufficientBalance:
+		return "insufficient balance"
+	case domain.FailureReasonNoRoute:
+		return "no route to the destination"
+	case domain.FailureReasonTimeout:
+		return "timed out"
+	case domain.FailureReasonIncorrectPaymentData:
+		return "payment details rejected by the destination"
+	case domain.FailureReasonCanceled:
+		return "canceled"
+	default:
+		return "payment failed"
 	}
 }
 

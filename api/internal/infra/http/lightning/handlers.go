@@ -29,8 +29,42 @@ func nodeIDFromRequest(response http.ResponseWriter, request *http.Request, mess
 	return id, true
 }
 
-// failUseCase answers with 400 for business validation errors and 500 for the others.
+// errorMessageRule pairs a sentinel with the readable message shown for it. Checked in order
+// with errors.Is, so the first match wins.
+type errorMessageRule struct {
+	sentinel error
+	message  string
+}
+
+// errorMessages maps the domain sentinels a use case can answer with a readable message, instead
+// of the generic 500. Only payments use the async (SSE) path; this table is for the synchronous
+// HTTP responses.
+var errorMessages = []errorMessageRule{
+	{domain.ErrPeerUnreachable, "The peer could not be reached, check its URI."},
+	{domain.ErrPeerAlreadyConnected, "Already connected to this peer."},
+	{domain.ErrPeerNotOnline, "The peer is not connected, connect it first."},
+	{domain.ErrInsufficientFunds, "Insufficient on-chain balance to open this channel."},
+	{domain.ErrInvoiceExpired, "This invoice has expired."},
+	{domain.ErrInvoiceAlreadyPaid, "This invoice is already paid."},
+}
+
+// userMessage looks up a readable message for err among errorMessages.
+func userMessage(err error) (string, bool) {
+	for _, rule := range errorMessages {
+		if errors.Is(err, rule.sentinel) {
+			return rule.message, true
+		}
+	}
+	return "", false
+}
+
+// failUseCase answers with 400 for business validation errors (mapped to a readable message, or
+// the generic one) and 500 for the others.
 func failUseCase(response http.ResponseWriter, request *http.Request, message string, err error) {
+	if mapped, ok := userMessage(err); ok {
+		common.FailCheck(response, request, mapped, err)
+		return
+	}
 	if errors.Is(err, domain.ErrInvalidPeerAddress) || errors.Is(err, domain.ErrInvalidAmount) {
 		common.FailCheck(response, request, message, err)
 		return
