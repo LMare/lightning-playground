@@ -60,6 +60,24 @@ document.addEventListener("htmx:afterRequest", function (evt) {
 });
 
 /**
+ * A dialog swapped into the page (e.g. the wallet recovery seed) opens itself, and removes itself
+ * once closed so a secret it may hold never lingers in the DOM.
+ */
+document.addEventListener("htmx:load", function (evt) {
+	evt.target.querySelectorAll("dialog[data-auto-open]").forEach(function (dialog) {
+		if (!dialog.open) {
+			dialog.showModal();
+		}
+	});
+});
+
+document.addEventListener("close", function (evt) {
+	if (evt.target.matches?.("dialog[data-remove-on-close]")) {
+		evt.target.remove();
+	}
+}, true);
+
+/**
  * A notification closes by itself after 10 s, but not while it is hovered or focused.
  */
 const NOTIFICATION_LIFETIME_MS = 10000;

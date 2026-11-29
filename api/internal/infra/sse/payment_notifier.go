@@ -10,12 +10,6 @@ import (
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/port"
 )
 
-// SSE event names listened to by the layout.
-const (
-	eventMessage = "message"
-	eventError   = "error"
-)
-
 // PaymentNotifier publishes payment updates on the notification bus.
 type PaymentNotifier struct{ bus Bus }
 

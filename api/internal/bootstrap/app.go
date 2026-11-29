@@ -87,7 +87,7 @@ func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Confi
 	lnd := lnd.NewGateway(f.GrpcClientFactory, lnd.NewConfigConnectionResolver(conf))
 	return &services{
 		user:    userapp.NewUserService(r.User),
-		node:    lightningapp.NewNodeService(r.Node, lnd, lnd),
+		node:    lightningapp.NewNodeService(r.Node, lnd, lnd, sse.NewNodeNotifier(bus)),
 		channel: lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus)),
 	}
 }
@@ -100,7 +100,7 @@ func InitHandlers(s *services, hub *sse.Hub, conf *config.Config, readinessCheck
 		probe:       common.NewProbeHandler(readinessChecks...),
 		version:     common.NewVersionHandler(conf.Version),
 		streamEvent: common.NewStreamHandler(hub),
-		web:         web.NewHandler(),
+		web:         web.NewHandler(s.node),
 	}
 }
 

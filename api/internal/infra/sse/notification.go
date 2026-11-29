@@ -1,5 +1,12 @@
 package sse
 
+// SSE event names listened to by the layout and the node screens.
+const (
+	eventMessage   = "message"
+	eventError     = "error"
+	EventNodeState = "node-state"
+)
+
 // AudienceKind says how wide a notification is sent.
 type AudienceKind string
 
@@ -46,4 +53,11 @@ type Notification struct {
 	Event    string   `json:"event"` // SSE event name
 	Data     string   `json:"data"`  // plain text, rendered by the HTTP layer
 	Level    Level    `json:"level,omitempty"`
+}
+
+// IsToast reports whether the notification is a message to show in the notification stack
+// (message/error), as opposed to a signal like node-state, whose data is written as escaped plain
+// text with no notification markup.
+func (n Notification) IsToast() bool {
+	return n.Event == eventMessage || n.Event == eventError
 }

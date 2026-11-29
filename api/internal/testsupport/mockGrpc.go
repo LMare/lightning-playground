@@ -79,6 +79,33 @@ func (m *MockStateClient) GetState(ctx context.Context, in *lnrpc.GetStateReques
 	return resp, args.Error(1)
 }
 
+func (m *MockStateClient) SubscribeState(ctx context.Context, in *lnrpc.SubscribeStateRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[lnrpc.SubscribeStateResponse], error) {
+	args := m.Called(ctx, in)
+	resp, _ := args.Get(0).(grpc.ServerStreamingClient[lnrpc.SubscribeStateResponse])
+	return resp, args.Error(1)
+}
+
+// StateStream is a canned grpc state subscription stream: it yields the updates in order, then
+// RecvErr once set, else io.EOF.
+type StateStream struct {
+	grpc.ServerStreamingClient[lnrpc.SubscribeStateResponse]
+	Updates []*lnrpc.SubscribeStateResponse
+	RecvErr error
+	next    int
+}
+
+func (s *StateStream) Recv() (*lnrpc.SubscribeStateResponse, error) {
+	if s.next >= len(s.Updates) {
+		if s.RecvErr != nil {
+			return nil, s.RecvErr
+		}
+		return nil, io.EOF
+	}
+	u := s.Updates[s.next]
+	s.next++
+	return u, nil
+}
+
 // MockWalletUnlockerClient mocks the LND WalletUnlocker service.
 type MockWalletUnlockerClient struct {
 	lnrpc.WalletUnlockerClient
@@ -88,6 +115,18 @@ type MockWalletUnlockerClient struct {
 func (m *MockWalletUnlockerClient) UnlockWallet(ctx context.Context, in *lnrpc.UnlockWalletRequest, _ ...grpc.CallOption) (*lnrpc.UnlockWalletResponse, error) {
 	args := m.Called(ctx, in)
 	resp, _ := args.Get(0).(*lnrpc.UnlockWalletResponse)
+	return resp, args.Error(1)
+}
+
+func (m *MockWalletUnlockerClient) GenSeed(ctx context.Context, in *lnrpc.GenSeedRequest, _ ...grpc.CallOption) (*lnrpc.GenSeedResponse, error) {
+	args := m.Called(ctx, in)
+	resp, _ := args.Get(0).(*lnrpc.GenSeedResponse)
+	return resp, args.Error(1)
+}
+
+func (m *MockWalletUnlockerClient) InitWallet(ctx context.Context, in *lnrpc.InitWalletRequest, _ ...grpc.CallOption) (*lnrpc.InitWalletResponse, error) {
+	args := m.Called(ctx, in)
+	resp, _ := args.Get(0).(*lnrpc.InitWalletResponse)
 	return resp, args.Error(1)
 }
 

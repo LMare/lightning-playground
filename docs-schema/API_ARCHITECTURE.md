@@ -147,7 +147,7 @@ GET /api/v1/lightning/nodes
       erreur                                → nœud gardé, sans alias ni couleur
   ← walletState (valeur brute) + walletLabel (Unlocked / Starting / Locked / No wallet / Unreachable / Unknown)
 ```
-Limite connue : un nœud sans wallet créé n'a pas de `admin.macaroon`, donc la connexion échoue et le nœud apparaît `Unreachable` ; en pratique le libellé `No wallet` n'est donc pas atteint.
+`lnrpc.State/GetState` et `lnrpc.WalletUnlocker` (unlock, create) sont joignables sans macaroon : la connexion est ouverte avec un `MacaroonPath` vide pour ces services (`grpc/lnd.Gateway.openUnauthenticated`), donc un nœud sans wallet est bien vu `non_existing` (« No wallet »), pas `Unreachable`.
 
 ## Exemple de flux : déverrouillage du wallet
 ```
@@ -163,9 +163,12 @@ POST /api/v1/lightning/wallet/unlock          (id et password dans le corps uniq
   ← succès : HX-Trigger: wallet-unlocked (aussi hors HTMX) + toast de succès
     erreur : toast d'erreur sans HX-Trigger (messages constants, le mot de passe n'apparaît jamais)
 ```
-Côté interface (`lightning/templates/nodes.gohtml` et `web/templates/nodePage.gohtml`), le bouton 🔓 n'apparaît que sur les nœuds `locked` et ouvre une `<dialog>` qui demande le mot de passe.
-La requête part directement vers `/api/v1/lightning/wallet/unlock` (même origine). Quelle que soit la réponse, la dialogue se ferme une fois la requête terminée (`htmx:afterRequest` dans `web/static/js/generic.js`, voir « Dialogues »), pour que le toast ✅ ou ❌ reste visible. En cas de succès, l'événement `wallet-unlocked` (toujours émis) rafraîchit la liste ; tant qu'un nœud est en démarrage (`data-starting`, libellé `Starting`), la liste est rechargée toutes les 3 s jusqu'à passer à `Unlocked`. Le panneau du nœud sélectionné n'est pas rechargé après le déverrouillage : il faut cliquer à nouveau sur la ligne.
-La commande `lncli ... unlock` reste possible en parallèle. La création d'un wallet (`InitWallet`) n'est pas gérée par l'application.
+Côté interface (`lightning/templates/nodes.gohtml` et `web/templates/nodePage.gohtml`), le bouton 🔓 n'apparaît que sur les nœuds `locked` et ouvre une `<dialog>` qui demande le mot de passe ; le bouton 🆕 (nœud `non_existing`) ouvre de la même façon la `<dialog>` de création de wallet.
+La requête part directement vers `/api/v1/lightning/wallet/unlock` (ou `/create`, même origine). Quelle que soit la réponse, la dialogue se ferme une fois la requête terminée (`htmx:afterRequest` dans `web/static/js/generic.js`, voir « Dialogues »), pour que le toast ✅ ou ❌ reste visible.
+
+En cas de succès (déverrouillage ou création), `application.NodeService` démarre un suivi asynchrone (`follow`, borné à 2 min) : il s'abonne à `lnrpc.State/SubscribeState` et publie un événement SSE `node-state` (audience `all`, donnée = l'id du nœud) à chaque changement d'état, ce qui déclenche `node-state-changed` côté client (pont dans `web/templates/layout.gohtml`) et rafraîchit la liste des nœuds et le panneau bloqué du nœud sélectionné. Une fois l'état `server_active` atteint, le suivi sonde `GetInfo` toutes les secondes jusqu'à succès (le temps que le macaroon atteigne l'api via les sidecars) puis notifie l'initiateur (`message`/✅ "prêt") ; en cas d'échec ou de timeout, l'initiateur reçoit une erreur (❌) et peut rafraîchir manuellement. La commande `lncli ... unlock` reste possible en parallèle, mais un changement d'état déclenché hors de l'application n'est pas suivi (pas d'abonnement permanent) : le bouton Rafraîchir du panneau bloqué couvre ce cas.
+
+Le panneau du nœud sélectionné (`GET /node/panel`) fait une lecture d'état (`application.NodeService.GetAvailability`) avant de choisir son contenu : `usable` affiche le panneau complet habituel, tout autre statut (`locked`, `no_wallet`, `starting`, `unreachable`) affiche un panneau bloqué (`#node-unavailable`) avec le seul appel à action pertinent (déverrouiller, créer le wallet) et un bouton Rafraîchir, sans charger les sections (solde, canaux, info, uri) ni les formulaires.
 
 ## Exemple de flux : fermeture d'un canal
 ```

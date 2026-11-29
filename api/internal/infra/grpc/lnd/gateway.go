@@ -42,6 +42,18 @@ func (g *Gateway) open(id domain.NodeID) (GrpcClient, error) {
 	return client, nil
 }
 
+// openUnauthenticated opens a connection without a macaroon: LND serves State and WalletUnlocker
+// before the wallet exists or is unlocked, when the admin macaroon is not written to disk yet.
+func (g *Gateway) openUnauthenticated(id domain.NodeID) (GrpcClient, error) {
+	conn := g.resolver.Resolve(id)
+	conn.MacaroonPath = ""
+	client, err := g.factory.NewClient(conn)
+	if err != nil {
+		return nil, exception.NewError(fmt.Sprintf("Unable to open dial with Node[%s]", id), err)
+	}
+	return client, nil
+}
+
 // ---------------- NodeInspector ----------------
 
 func (g *Gateway) GetSummary(ctx context.Context, id domain.NodeID) (domain.NodeSummary, error) {
@@ -53,7 +65,7 @@ func (g *Gateway) GetSummary(ctx context.Context, id domain.NodeID) (domain.Node
 }
 
 func (g *Gateway) GetWalletState(ctx context.Context, id domain.NodeID) (domain.WalletState, error) {
-	client, err := g.open(id)
+	client, err := g.openUnauthenticated(id)
 	if err != nil {
 		return "", err
 	}
@@ -151,7 +163,7 @@ func isNoAnnouncementChange(err error) bool {
 
 // Unlock decrypts the wallet of a node. The password is never put in an error or a log.
 func (g *Gateway) Unlock(ctx context.Context, id domain.NodeID, password []byte) error {
-	client, err := g.open(id)
+	client, err := g.openUnauthenticated(id)
 	if err != nil {
 		return err
 	}
@@ -162,6 +174,86 @@ func (g *Gateway) Unlock(ctx context.Context, id domain.NodeID, password []byte)
 	}
 	return nil
 }
+
+// Create generates a seed and initialises the wallet with it and the password, with no aezeed
+// passphrase. The admin macaroon in the response is discarded: LND writes it to disk, and the
+// sidecars propagate it from there. Words and password never go into an error or a log.
+func (g *Gateway) Create(ctx context.Context, id domain.NodeID, password []byte) (domain.RecoverySeed, error) {
+	client, err := g.openUnauthenticated(id)
+	if err != nil {
+		return domain.RecoverySeed{}, err
+	}
+	defer client.Close()
+
+	unlocker := client.GetWalletUnlockerClient()
+	genSeedResp, err := unlocker.GenSeed(ctx, &lnrpc.GenSeedRequest{})
+	if err != nil {
+		return domain.RecoverySeed{}, exception.NewError(fmt.Sprintf("Unable to generate a seed for Node[%s]", id), err)
+	}
+
+	seed, err := domain.NewRecoverySeed(genSeedResp.GetCipherSeedMnemonic())
+	if err != nil {
+		return domain.RecoverySeed{}, exception.NewError(fmt.Sprintf("LND gave an unusable seed for Node[%s]", id), err)
+	}
+
+	_, err = unlocker.InitWallet(ctx, &lnrpc.InitWalletRequest{
+		WalletPassword:     password,
+		CipherSeedMnemonic: genSeedResp.GetCipherSeedMnemonic(),
+		StatelessInit:      false,
+	})
+	if err != nil {
+		return domain.RecoverySeed{}, toInitWalletError(id, err)
+	}
+	return seed, nil
+}
+
+// toInitWalletError maps the LND error text to the domain sentinel.
+func toInitWalletError(id domain.NodeID, err error) error {
+	msg := status.Convert(err).Message()
+	if strings.Contains(msg, "wallet already exists") {
+		return exception.NewError(fmt.Sprintf("Wallet of Node[%s] already exists", id), domain.ErrWalletAlreadyExists)
+	}
+	return exception.NewError(fmt.Sprintf("Unable to initialise wallet of Node[%s]", id), err)
+}
+
+// SubscribeState streams the wallet state (current one first) until ctx ends or the caller Closes it.
+func (g *Gateway) SubscribeState(ctx context.Context, id domain.NodeID) (port.WalletStateStream, error) {
+	client, err := g.openUnauthenticated(id)
+	if err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	stream, err := client.GetStateClient().SubscribeState(ctx, &lnrpc.SubscribeStateRequest{})
+	if err != nil {
+		cancel()
+		client.Close()
+		return nil, exception.NewError(fmt.Sprintf("Unable to subscribe to the state of Node[%s]", id), err)
+	}
+	return &walletStateStream{stream: stream, client: client, cancel: cancel}, nil
+}
+
+// walletStateStream adapts the LND state stream to port.WalletStateStream.
+type walletStateStream struct {
+	stream grpc.ServerStreamingClient[lnrpc.SubscribeStateResponse]
+	client GrpcClient
+	cancel context.CancelFunc
+}
+
+func (s *walletStateStream) Recv() (domain.WalletState, error) {
+	resp, err := s.stream.Recv()
+	if err != nil {
+		return "", err
+	}
+	return toWalletState(resp.GetState()), nil
+}
+
+func (s *walletStateStream) Close() error {
+	s.cancel()
+	return s.client.Close()
+}
+
+var _ port.WalletStateStream = (*walletStateStream)(nil)
 
 // toUnlockError maps the LND error text (lnd v0.20) to the domain errors.
 func toUnlockError(id domain.NodeID, err error) error {
