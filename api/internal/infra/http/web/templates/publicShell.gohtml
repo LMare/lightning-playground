@@ -1,0 +1,20 @@
+{{define "public-head"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<title>Lightning Playground - {{ . }}</title>
+	<link rel="icon" type="image/png" href="/asset/img/logo1.png" />
+	<!-- TailWindCss avec implémentation DaisyUI-->
+	<script src="https://cdn.tailwindcss.com"></script>
+	<link href="https://cdn.jsdelivr.net/npm/daisyui@4.5.0/dist/full.min.css" rel="stylesheet" />
+	<link href="/asset/css/generic.css" rel="stylesheet" />
+</head>
+<body class="bg-base-200 min-h-screen flex flex-col items-center p-6">
+	<h1 class="text-3xl font-bold mb-6">Lightning Playground</h1>
+{{end}}
+
+{{define "public-error"}}{{with .}}<p role="alert" class="mb-3 rounded border-l-4 border-red-600 p-2 text-sm">{{ . }}</p>{{end}}{{end}}
+
+{{define "public-foot"}}</body>
+</html>
+{{end}}

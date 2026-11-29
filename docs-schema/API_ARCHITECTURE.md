@@ -7,7 +7,7 @@ le métier ne connaît ni HTTP, ni gRPC, ni PostgreSQL ; ce sont les adaptateurs
 graph LR
     subgraph IN["infra/http (adaptateurs entrants)"]
         HL["lightning handlers<br/>+ DTO + templates"]
-        HU["user handlers<br/>+ DTO + templates"]
+        HA["auth<br/>session · CSRF · comptes"]
         HW["web<br/>layout · menu · pages · assets"]
         HC["common<br/>probes · version · SSE handler"]
     end
@@ -15,12 +15,12 @@ graph LR
     subgraph BIZ["business (aucune dépendance vers infra)"]
         subgraph LN["lightning"]
             LAPP["application<br/>NodeService · ChannelService"]
-            LDOM["domain<br/>NodeID · NodeInfo · PeerAddress · PaymentUpdate"]
+            LDOM["domain<br/>NodeID · Viewer · NodeInfo · PeerAddress · PaymentUpdate"]
             LPORT["port<br/>NodeInspector · WalletGateway<br/>ChannelGateway<br/>PaymentGateway · PaymentNotifier<br/>NodeRepository"]
         end
-        subgraph US["user"]
-            UAPP["application<br/>UserService"]
-            UPORT["port<br/>UserRepository"]
+        subgraph AC["account"]
+            AAPP["application<br/>SetupService · AuthService<br/>AccountService"]
+            APORT["port<br/>Account/Session/SetupRepository<br/>PasswordHasher · Clock · NodeCatalog"]
         end
     end
 
@@ -29,17 +29,20 @@ graph LR
         FS["filesystem<br/>node repository"]
         SSE["sse<br/>hub + PaymentNotifier + Bus"]
         NATSB["nats<br/>Bus (core NATS)"]
-        PG["postgres<br/>user repository"]
+        PG["postgres<br/>comptes · sessions · setup"]
+        CR["crypto<br/>bcrypt"]
     end
 
     HL --> LAPP
-    HU --> UAPP
+    HA --> AAPP
     LAPP --> LPORT
-    UAPP --> UPORT
+    AAPP --> APORT
     LPORT -. implémenté par .-> GRPC
     LPORT -. implémenté par .-> FS
     LPORT -. implémenté par .-> SSE
-    UPORT -. implémenté par .-> PG
+    APORT -. implémenté par .-> PG
+    APORT -. implémenté par .-> CR
+    APORT -. implémenté par .-> FS
     GRPC -->|gRPC + macaroon| LND["LND nodes"]
     PG --> DB[("PostgreSQL")]
     SSE --> NATSB
@@ -51,10 +54,10 @@ graph LR
 
 ## Règle de dépendance
 `business/` n'importe **jamais** `infra/`, `bootstrap/`, `testsupport/`, les types protobuf LND (`api/gRPC`) ni la config racine,
-et les deux contextes (`lightning`, `user`) ne s'importent pas entre eux.
+et les deux contextes (`lightning`, `account`) ne s'importent pas entre eux.
 Cette règle est vérifiée automatiquement par `api/internal/archtest/architecture_test.go`.
 
-Côté HTTP, les pages de navigation (accessibles depuis le menu) sont toutes dans `infra/http/web`. Les paquets `infra/http/lightning` et `infra/http/user` ne contiennent que des ressources (fragments HTMX et JSON) et n'importent pas `web` (ce n'est plus vérifié par un test automatique).
+Côté HTTP, les pages de navigation (accessibles depuis le menu) sont toutes dans `infra/http/web`. Les paquets `infra/http/lightning` et `infra/http/auth` ne contiennent que des ressources (fragments HTMX et JSON, authentification) et n'importent pas `web` (ce n'est plus vérifié par un test automatique) ; `auth` rend les pages publiques à travers son interface `Pages`, implémentée par `web`.
 
 ## Arborescence
 ```
@@ -64,14 +67,15 @@ api/
   internal/
     business/
       lightning/            domain/  port/  application/
-      user/                 domain/  port/  application/
+      account/              domain/  port/  application/
     infra/
       http/common/          helpers (réponses JSON/HTMX, Fail), probes, version, handler SSE, cookie de session (`lp_sid`), identifiant d'onglet (`X-Tab-ID`)
-      http/web/             toutes les pages : render.go (Page, ActivePage, RenderPage), pages.go (/, /hello, /person, /node, /node/panel), static.go (assets sous /asset/), templates/ (layout, menu OOB, hello, nodePage, nodePanel, personPage)
+      http/web/             toutes les pages : render.go (Page, ActivePage, RenderPage), pages.go (/, /hello, /node, /node/panel, /account, /admin/users, /setup/node), public.go (login et setup, sans htmx), static.go (assets sous /asset/), templates/
       http/lightning/       ressources uniquement : handlers, DTO, templates HTMX embarqués (balance, channels, nodes, nodeInfo, uri, paymentRequest)
-      http/user/            ressource uniquement : handlers, DTO, view model, templates (user.gohtml)
+      http/auth/            middleware RequireAuth et CSRF, cookie `lp_auth`, handlers setup, login, logout, mot de passe et comptes, template accounts.gohtml
       grpc/lnd/             Gateway (client LND), fabrique de clients gRPC, résolution des connexions
-      postgres/             connexion + repository des utilisateurs
+      postgres/             connexion + repositories des comptes, sessions et setup
+      crypto/               hachage bcrypt des mots de passe
       filesystem/           repository des nœuds (dossiers sous NODE_STORAGE)
       sse/                  hub SSE, interface Bus + LocalBus, PaymentNotifier
       nats/                 Bus sur NATS (core) : publication et abonnement `lp.notify.>`
@@ -93,20 +97,36 @@ api/
 
 Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le handler répond **400** pour elles et **500** pour les autres.
 
-## Contexte `user`
-Exemple minimal : `UserService.List` → port `UserRepository` → `infra/postgres`.
-Le JSON est produit par un DTO de `infra/http/user` (le domaine n'a pas de tags JSON).
+## Contexte `account`
+
+| Couche | Contenu |
+|--------|---------|
+| `domain` | `Account` (`Role` `admin`/`user`, `NodeID` brut, `""` = aucun), `Username` (`^[a-z0-9_-]{3,32}$`, en minuscules), `ValidateNewPassword` (8 à 72 octets, jamais tronqué), `Session` (7 jours, 12 h d'inactivité), `SetupCode` (24 h), `Principal`, erreurs métier |
+| `port` | `AccountRepository`, `SessionRepository`, `SetupRepository`, `PasswordHasher`, `Clock`, `NodeCatalog` (satisfait par le repository des nœuds, sans importer `lightning`) |
+| `application` | `SetupService` (code d'installation, création de l'admin), `AuthService` (connexion, session, déconnexion, mot de passe), `AccountService` (admin : lister, créer un utilisateur, attribuer un nœud) |
+
+## Authentification et autorisation
+
+- Chaîne du routeur app : `WithSession(CSRF(RequireAuth(router)))`. Tout est protégé par défaut ; seuls `/login`, `/setup` et `/asset/` sont publics (`router.addPublic`). Le routeur ops n'a rien de tout cela.
+- Session : jeton aléatoire de 32 octets dans le cookie `lp_auth` (`HttpOnly`, `SameSite=Lax`, `Path=/`, sans `Max-Age`) ; Postgres ne garde que son SHA-256. `Secure` suit `COOKIE_SECURE` (`auto` : TLS ou `X-Forwarded-Proto: https` ; `true` ; `false`, valeur de compose). Le compte est relu à chaque requête, donc un changement de nœud s'applique tout de suite.
+- Sans session : page → 303 `/login` ; htmx → 401 avec `HX-Redirect: /login` ; API → 401 JSON.
+- CSRF : POST, PUT, PATCH et DELETE refusés (403) si `Origin` ne correspond pas à l'hôte ou si `Sec-Fetch-Site: cross-site`.
+- Autorisation : `/admin/users`, `/setup/node` et `/api/v1/accounts*` sont réservés à l'admin (403). Les routes d'un nœud passent par `nodeIDFromRequest` (ou `HandleNodePanel`), qui vérifie `Viewer.CanAccess` (403) ; la liste des nœuds ne contient et n'interroge que ceux du `Viewer`.
+- Premier lancement : tant qu'aucun admin n'existe, chaque instance écrit au démarrage son code dans le log (`SETUP REQUIRED: ...`) et tout mène à `/setup` (303, `HX-Redirect`, ou 503 JSON `setup required`). Le code est lu sans tenir compte de la casse, des espaces et des tirets. La création de l'admin est atomique (ligne unique `setup_state`) : une seule instance gagne, l'autre répond 409. L'admin reçoit le nœud `BOOTSTRAP_NODE` (défaut `lnd-0`). Ensuite `/setup` répond 404.
+- Connexion, setup et déconnexion changent le cookie `lp_sid`. Les échecs de connexion sont journalisés (identifiant et adresse, jamais le mot de passe). Il n'y a pas de limitation de débit.
+- Limite : un flux SSE déjà ouvert n'est pas refermé quand sa session est révoquée.
+- Les requêtes vers LND utilisent toujours `admin.macaroon` (les macaroons réduits par utilisateur sont prévus ensuite).
 
 ## Routes HTTP
 L'API est le seul serveur web de l'application : il sert les pages, les assets statiques, les fragments HTMX et le JSON. Il n'y a plus de service frontend.
-Les handlers répondent en HTML (fragments HTMX) si l'en-tête `HX-Request: true` est présent, sinon en JSON (réponses avec `Vary: HX-Request`). Les pages (`/`, `/hello`, `/person`, `/node`) et `/node/panel` sont HTML uniquement.
+Les handlers répondent en HTML (fragments HTMX) si l'en-tête `HX-Request: true` est présent, sinon en JSON (réponses avec `Vary: HX-Request`). Les pages (`/`, `/hello`, `/node`, `/account`, `/admin/users`, `/setup/node`, `/login`, `/setup`) et `/node/panel` sont HTML uniquement.
 
 Règle de préfixe : une route est une « API » si elle expose des données ou une action, quel que soit le format de la réponse (JSON ou fragment HTMX). Toutes les routes API sont enregistrées sous `/api/v1` (`router.addAPI` dans `bootstrap/router.go`, `apiPrefix = "/api/v1"`), et leur label de métrique porte le même préfixe. Les pages, `/node/panel`, `/asset/` et les routes ops gardent leur chemin.
 
 ### Ports
 | Port | Variable | Contenu | Exposition |
 |------|----------|---------|------------|
-| app `8080` | `API_PORT` | pages, `/asset/`, `/node/panel`, API sous `/api/v1` (`/api/v1/lightning/*`, `/api/v1/users`, `/api/v1/stream-event`, `/api/v1/version`) | compose : `3000:8080` ; ingress `app-ingress` (service `api`, port `api`) |
+| app `8080` | `API_PORT` | pages, `/asset/`, `/node/panel`, API sous `/api/v1` (`/api/v1/lightning/*`, `/api/v1/auth/*`, `/api/v1/accounts*`, `/api/v1/stream-event`, `/api/v1/version`) | compose : `3000:8080` ; ingress `app-ingress` (service `api`, port `api`) |
 | ops `9090` | `API_OPS_PORT` | `/health`, `/ready`, `/metrics` | interne au cluster uniquement (probes, ServiceMonitor, port `ops`) ; non publié par compose ni par l'ingress. `/ready` dépend de NATS (voir « Notifications SSE ») |
 
 Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'autre, pour que `/ready` ne réponde pas avant que l'app écoute. Les deux routeurs partagent un registre Prometheus ; seul le routeur app compte les requêtes (`http_requests_total`), donc les sondes et les scrapes ne sont pas comptés. Sur le port app, `/health`, `/ready` et `/metrics` renvoient 404.
@@ -117,9 +137,17 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 | `/`, `/hello` | GET | page d'accueil (`web.HandleHome`, HTML uniquement) |
 | `/node` | GET | page des nœuds (`web.HandleNodePage`, HTML uniquement, liste chargée par `hx-get="/api/v1/lightning/nodes"`) |
 | `/node/panel?id=` | GET | fragment HTML du panneau d'un nœud (`web.HandleNodePanel`, HTML uniquement) ; une seule lecture d'état (`NodeService.GetAvailability`) ; si le nœud est `usable`, le panneau complet dont les sections se chargent ensuite, sinon un panneau bloqué (voir « Exemple de flux : déverrouillage du wallet ») ; `HX-Trigger-After-Swap: node-selected` (après le swap, pas avant : la liste des nœuds relit `#selected-node` et doit voir le nouveau panneau ; avec `HX-Trigger`, la sélection n'apparaissait qu'au clic suivant) ; id invalide → toast d'erreur, sans en-tête |
-| `/person` | GET | page des utilisateurs (`web.HandlePersonPage`, HTML uniquement) |
+| `/login` | GET, POST | publique ; connexion (`username`, `password` dans le corps) ; succès → 303 `/`, échec → 401 |
+| `/setup` | GET, POST | publique tant qu'aucun admin n'existe, 404 ensuite (`code`, `username`, `password`, `confirm`) ; succès → 303 `/setup/node` |
+| `/setup/node` | GET | admin ; page provisoire indiquant le nœud de l'admin |
+| `/account` | GET | changement de son mot de passe |
+| `/admin/users` | GET | admin ; page des comptes (liste chargée par `hx-get="/api/v1/accounts"`) |
+| `/api/v1/auth/logout` | POST | fin de la session ; htmx : `HX-Redirect: /login`, sinon 303 |
+| `/api/v1/auth/password` | POST | `currentPassword`, `password`, `confirm` ; ferme les autres sessions du compte |
+| `/api/v1/accounts` | GET, POST | admin ; liste (JSON sans hash, ou fragment avec les formulaires) ; création (`username`, `password`, `confirm`, `nodeId`), `HX-Trigger: accounts-changed` |
+| `/api/v1/accounts/node` | PUT | admin ; `accountId`, `nodeId` (vide = retirer), `HX-Trigger: accounts-changed` |
 | `/asset/...` | GET | assets statiques embarqués (JS, CSS, images) ; pas de listing de répertoire |
-| `/api/v1/lightning/nodes` | GET | liste de tous les nœuds avec l'état de leur wallet (`walletState`, libellé `walletLabel`) ; `?selected=` (HTMX) marque la ligne sélectionnée (`aria-current`) |
+| `/api/v1/lightning/nodes` | GET | liste des nœuds accessibles au compte (tous pour l'admin) avec l'état de leur wallet (`walletState`, libellé `walletLabel`) ; `?selected=` (HTMX) marque la ligne sélectionnée (`aria-current`) |
 | `/api/v1/lightning/nodeInfo?id=` | GET | état d'un nœud |
 | `/api/v1/lightning/uri?id=` | GET | première URI publique du nœud |
 | `/api/v1/lightning/wallet/unlock` | POST | déverrouiller le wallet (`id`, `password` dans le corps uniquement) ; `HX-Trigger: wallet-unlocked` si succès |
@@ -132,7 +160,6 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 | `/api/v1/lightning/invoice` | POST | créer une facture (`id`, `memo`, `amount`) |
 | `/api/v1/lightning/payment` | POST | payer une facture (`id`, `paymentRequest`), progression via SSE vers l'onglet qui paie (`X-Tab-ID`), ou vers sa session à défaut |
 | `/api/v1/lightning/alias` | PUT | changer alias et couleur (`id`, `alias`, `color`) : un seul appel `peersrpc.Peers/UpdateNodeAnnouncement` ; renvoyer les valeurs actuelles est un succès ; `HX-Trigger: alias-updated` si succès |
-| `/api/v1/users` | GET | liste des utilisateurs (démo) |
 | `/api/v1/stream-event?tab=` | GET | flux SSE de la session (cookie `lp_sid`) et de l'onglet (`tab`) ; événements `init`, `message`, `error`, `node-state` (voir « Notifications SSE ») |
 | `/api/v1/version` | GET | version (port app) |
 | `/health`, `/ready`, `/metrics` | GET | sondes et métriques Prometheus (port ops `9090` uniquement) |
@@ -264,7 +291,7 @@ Les notifications arrivent par `GET /api/v1/stream-event`, ouvert par l'extensio
 Un onglet n'est jamais reconnu par son seul identifiant : un client reçoit une notification `tab` seulement si son cookie de session correspond aussi. Un client sans identifiant d'onglet ne reçoit que les audiences `session` et `all`.
 
 ### Identifiants
-- **Cookie `lp_sid`** : identifie le navigateur, ce n'est pas une authentification. Il est posé par le middleware `common.WithSession` sur toutes les routes de l'application (pages, fragments, JSON, SSE, assets, 404), pas sur les routes ops. Valeur : 128 bits aléatoires en hexadécimal ; `HttpOnly`, `SameSite=Lax`, `Path=/`, sans `Expires` (durée de la session du navigateur), sans `Secure` (l'application est servie en HTTP). Un cookie absent ou invalide est remplacé.
+- **Cookie `lp_sid`** : identifie le navigateur, ce n'est pas une authentification (celle-ci est le cookie `lp_auth`). Il est posé par le middleware `common.WithSession` sur toutes les routes de l'application (pages, fragments, JSON, SSE, assets, 404), pas sur les routes ops. Valeur : 128 bits aléatoires en hexadécimal ; `HttpOnly`, `SameSite=Lax`, `Path=/`, sans `Expires` (durée de la session du navigateur), sans `Secure` (l'application est servie en HTTP). Un cookie absent ou invalide est remplacé.
 - **Identifiant d'onglet** : 128 bits aléatoires en hexadécimal, généré par `web.RenderPage` à chaque rendu complet de page. Le layout le met dans `sse-connect="/api/v1/stream-event?tab=…"` et dans `hx-headers` (`X-Tab-ID`) sur `<body>`, donc sur toutes les requêtes htmx. Une requête sans identifiant valide n'a pas d'audience `tab`. Recharger la page donne un nouvel identifiant, et le flux est rouvert avec.
 
 ### Découpage de l'historique htmx
@@ -319,7 +346,7 @@ Un client dont le tampon est plein (16 notifications en attente) ne reçoit pas 
 - Chaque instance reçoit toutes les notifications et filtre localement : acceptable à cette échelle.
 
 ## Base de données
-PostgreSQL, table `users` uniquement (données de démonstration). Migrations golang-migrate dans `migrations/`, exécutées au démarrage de l'API.
+PostgreSQL : `accounts` (un nœud par compte au plus), `sessions`, `setup_state` (ligne unique) et `setup_codes` ; la table de démonstration `users` est supprimée par la migration `0002`. Migrations golang-migrate dans `migrations/`, exécutées au démarrage de l'API. Les tests des adaptateurs ne tournent qu'avec `TEST_POSTGRES_DSN`.
 Connexion via `POSTGRES_DSN`. Déployée par Helm (Bitnami) sur Kubernetes (`make deploy-postgres`) et par un service `postgres` dans `docker-compose.yml`.
 
 ## Tests
@@ -344,8 +371,8 @@ Pour ajouter une erreur : une ligne dans la table `lndErrorRule` de l'opération
 
 ## Limites connues
 
-Le playground tourne sur simnet et n'a pas d'authentification. Risques connus et acceptés pour les routes `POST /api/v1/lightning/wallet/unlock` et `POST /api/v1/lightning/wallet/create` :
-- **Pas d'authentification, de protection CSRF ni de limitation de débit.** C'est le cas de toutes les routes qui modifient l'état (`/api/v1/lightning/payment`, `/api/v1/lightning/channel`, ...). Une page web ouverte dans le même navigateur peut donc envoyer des tentatives de mot de passe. Les wallets sont des wallets simnet sans valeur, et le déverrouillage ne déplace aucun fonds.
+Le playground tourne sur simnet. Risques connus et acceptés, en particulier pour les routes `POST /api/v1/lightning/wallet/unlock` et `POST /api/v1/lightning/wallet/create` :
+- **Pas de limitation de débit**, y compris sur `/login` et `/setup`. Les wallets sont des wallets simnet sans valeur, et le déverrouillage ne déplace aucun fonds.
 - **Mot de passe transmis en HTTP clair** entre le navigateur et l'API. `docker-compose.yml` publie `3000:8080` (port app) sur toutes les interfaces, et l'ingress Kubernetes n'a pas de section `tls:`. Ne pas exposer l'application en dehors de la machine locale.
 - **Seed en HTTP clair** : la réponse de la création contient les 24 mots, en clair, sur le même lien que le mot de passe. Une création sur un nœud accessible par le réseau révèle donc le wallet à qui écoute ce lien.
 - **Mot de passe conservé en mémoire** sous forme de `string` Go, donc non effaçable.

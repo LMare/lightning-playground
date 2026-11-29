@@ -26,9 +26,26 @@ func (h *Handler) HandleNodePage(w http.ResponseWriter, r *http.Request) {
 	RenderPage(w, r, Page{Title: "Node", ActivePage: PageNode}, templates, "nodePage.gohtml", nil)
 }
 
-// HandlePersonPage renders the person page (full page or HTMX body).
-func (h *Handler) HandlePersonPage(w http.ResponseWriter, r *http.Request) {
-	RenderPage(w, r, Page{Title: "Person", ActivePage: PagePerson}, templates, "personPage.gohtml", nil)
+// HandleAccountPage renders the page of the signed-in account (password change).
+func (h *Handler) HandleAccountPage(w http.ResponseWriter, r *http.Request) {
+	RenderPage(w, r, Page{Title: "Account", ActivePage: PageAccount}, templates, "accountPage.gohtml", nil)
+}
+
+// HandleAdminUsersPage renders the user administration page. The route is reserved to the admin.
+func (h *Handler) HandleAdminUsersPage(w http.ResponseWriter, r *http.Request) {
+	RenderPage(w, r, Page{Title: "Users", ActivePage: PageUsers}, templates, "adminUsersPage.gohtml", nil)
+}
+
+// HandleSetupNodePage renders the page following the setup, about the node of the admin. The route
+// is reserved to the admin.
+func (h *Handler) HandleSetupNodePage(w http.ResponseWriter, r *http.Request) {
+	principal, _ := common.PrincipalFrom(r.Context())
+	RenderPage(w, r, Page{Title: "Your node", ActivePage: PageNode}, templates, "setupNodePage.gohtml", setupNodeView{NodeID: principal.NodeID})
+}
+
+// setupNodeView is the model of the setupNodePage template.
+type setupNodeView struct {
+	NodeID string
 }
 
 // HandleNodePanel renders the panel of a node: the full panel when it is usable, otherwise a
@@ -37,6 +54,10 @@ func (h *Handler) HandleNodePanel(w http.ResponseWriter, r *http.Request) {
 	id, err := domain.ParseNodeID(r.FormValue("id"))
 	if err != nil {
 		common.FailCheck(w, r, "Missing or invalid node id.", nil)
+		return
+	}
+	if !common.ViewerOf(r).CanAccess(id) {
+		common.Forbidden(w, "You cannot act on this node.")
 		return
 	}
 	availability := h.nodeService.GetAvailability(r.Context(), id)

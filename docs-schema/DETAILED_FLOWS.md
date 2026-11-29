@@ -215,8 +215,8 @@ Penalty tx confirms first
 │  │ • POST /api/v1/lightning/{peer,channel,invoice} │  │
 │  │ • POST /api/v1/lightning/payment (SSE)          │  │
 │  │ • PUT  /api/v1/lightning/alias                  │  │
-│  │ • GET  /api/v1/users, /api/v1/stream-event      │  │
-│  │ • GET  /, /node, /node/panel, /person, /asset/  │  │
+│  │ • /api/v1/{auth,accounts}, /api/v1/stream-event │  │
+│  │ • GET  /, /node, /node/panel, /login, /asset/   │  │
 │  │ → services business/ → ports → infra/grpc/lnd   │  │
 │  └──────────────────────────────────────────────────┘  │
 └─────────┬────────────────────────────────────────────────┘

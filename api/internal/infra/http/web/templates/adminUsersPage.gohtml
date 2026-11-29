@@ -1,0 +1,11 @@
+<section aria-labelledby="users-title" class="mt-6 mx-auto w-full max-w-2xl bg-base-100 p-4 rounded-box shadow-md">
+	<h2 id="users-title" class="text-xl font-semibold mb-3">Users</h2>
+	<div
+		id="accounts"
+		hx-get="/api/v1/accounts"
+		hx-trigger="load, accounts-changed from:body"
+		hx-target="this"
+		hx-swap="innerHTML">
+		<p>Loading...</p>
+	</div>
+</section>

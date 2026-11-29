@@ -1,4 +1,4 @@
-package userhttp
+package authhttp
 
 import (
 	"embed"

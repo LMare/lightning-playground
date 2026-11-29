@@ -39,9 +39,10 @@ type NodeService struct {
 	probeInterval time.Duration
 }
 
-// ListNodes returns every node with its wallet state. Alias and color are only filled when the
-// node is ready to answer GetInfo; unreachable nodes are kept with the state "unreachable".
-func (s *NodeService) ListNodes(ctx context.Context) ([]domain.NodeSummary, error) {
+// ListNodes returns every node the viewer has access to, with its wallet state; the others are
+// not even queried. Alias and color are only filled when the node is ready to answer GetInfo;
+// unreachable nodes are kept with the state "unreachable".
+func (s *NodeService) ListNodes(ctx context.Context, viewer domain.Viewer) ([]domain.NodeSummary, error) {
 	ids, err := s.repo.GetNodesIds()
 	if err != nil {
 		return nil, err
@@ -52,6 +53,9 @@ func (s *NodeService) ListNodes(ctx context.Context) ([]domain.NodeSummary, erro
 		id, err := domain.ParseNodeID(raw)
 		if err != nil {
 			log.Printf("[WARN] ignoring node %q: %v", raw, err)
+			continue
+		}
+		if !viewer.CanAccess(id) {
 			continue
 		}
 		state, err := s.inspector.GetWalletState(ctx, id)

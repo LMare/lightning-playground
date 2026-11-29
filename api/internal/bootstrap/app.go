@@ -2,50 +2,74 @@ package bootstrap
 
 import (
 	"database/sql"
+	"time"
 
 	config "github.com/Lmare/lightning-playground"
+	accountapp "github.com/Lmare/lightning-playground/api/internal/business/account/application"
+	accountport "github.com/Lmare/lightning-playground/api/internal/business/account/port"
 	lightningapp "github.com/Lmare/lightning-playground/api/internal/business/lightning/application"
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/port"
-	userapp "github.com/Lmare/lightning-playground/api/internal/business/user/application"
-	userport "github.com/Lmare/lightning-playground/api/internal/business/user/port"
+	"github.com/Lmare/lightning-playground/api/internal/infra/crypto"
 	"github.com/Lmare/lightning-playground/api/internal/infra/filesystem"
 	lnd "github.com/Lmare/lightning-playground/api/internal/infra/grpc/lnd"
+	authhttp "github.com/Lmare/lightning-playground/api/internal/infra/http/auth"
 	"github.com/Lmare/lightning-playground/api/internal/infra/http/common"
 	lightninghttp "github.com/Lmare/lightning-playground/api/internal/infra/http/lightning"
-	userhttp "github.com/Lmare/lightning-playground/api/internal/infra/http/user"
 	"github.com/Lmare/lightning-playground/api/internal/infra/http/web"
 	natsbus "github.com/Lmare/lightning-playground/api/internal/infra/nats"
 	"github.com/Lmare/lightning-playground/api/internal/infra/postgres"
-	userpostgres "github.com/Lmare/lightning-playground/api/internal/infra/postgres"
 	sse "github.com/Lmare/lightning-playground/api/internal/infra/sse"
 	exception "github.com/Lmare/lightning-playground/api/internal/shared/exception"
 )
 
+// passwordCost is the bcrypt cost of the stored passwords.
+const passwordCost = 12
+
 // Repositories groups outbound ports wired for the application.
 type Repositories struct {
-	User userport.UserRepository
-	Node port.NodeRepository
+	Node    port.NodeRepository
+	Account accountport.AccountRepository
+	Session accountport.SessionRepository
+	Setup   accountport.SetupRepository
 }
 
-// Factories groups technical factories (e.g. LND gRPC).
+// Factories groups technical factories and tools (e.g. LND gRPC).
 type Factories struct {
 	GrpcClientFactory lnd.GrpcClientFactory
+	PasswordHasher    accountport.PasswordHasher
+	Clock             accountport.Clock
 }
 
 type services struct {
-	user    *userapp.UserService
+	auth    *accountapp.AuthService
+	setup   *accountapp.SetupService
+	account *accountapp.AccountService
 	node    *lightningapp.NodeService
 	channel *lightningapp.ChannelService
 }
 
+// SetupService returns the first-run setup use cases.
+func (s *services) SetupService() *accountapp.SetupService { return s.setup }
+
 type handlers struct {
-	user        *userhttp.Handler
+	auth        *authhttp.Handler
 	lightning   *lightninghttp.Handler
 	probe       *common.ProbeHandler
 	version     *common.VersionHandler
 	streamEvent *common.StreamHandler
 	web         *web.Handler
 }
+
+// App is the initialized application: what the api binary runs.
+type App struct {
+	DB      *sql.DB
+	Routers Routers
+	Setup   *accountapp.SetupService
+}
+
+type systemClock struct{}
+
+func (systemClock) Now() time.Time { return time.Now() }
 
 // ------------------- Initialization functions -------------------
 
@@ -57,8 +81,10 @@ func InitDB(cfg *config.Config) (*sql.DB, error) {
 // InitRepositories builds persistence adapters.
 func InitRepositories(db *sql.DB, conf *config.Config) *Repositories {
 	return &Repositories{
-		User: userpostgres.NewPostgresUserRepository(db),
-		Node: filesystem.NewNodeRepositoryFileSystem(conf),
+		Node:    filesystem.NewNodeRepositoryFileSystem(conf),
+		Account: postgres.NewPostgresAccountRepository(db),
+		Session: postgres.NewPostgresSessionRepository(db),
+		Setup:   postgres.NewPostgresSetupRepository(db),
 	}
 }
 
@@ -66,6 +92,8 @@ func InitRepositories(db *sql.DB, conf *config.Config) *Repositories {
 func InitFactories() *Factories {
 	return &Factories{
 		GrpcClientFactory: lnd.NewGrpcClientFactory(),
+		PasswordHasher:    crypto.NewBcryptHasher(passwordCost),
+		Clock:             systemClock{},
 	}
 }
 
@@ -86,7 +114,9 @@ func InitBus(cfg *config.Config, hub *sse.Hub) (sse.Bus, []common.ReadinessCheck
 func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Config) *services {
 	lnd := lnd.NewGateway(f.GrpcClientFactory, lnd.NewConfigConnectionResolver(conf))
 	return &services{
-		user:    userapp.NewUserService(r.User),
+		auth:    accountapp.NewAuthService(r.Account, r.Session, f.PasswordHasher, f.Clock),
+		setup:   accountapp.NewSetupService(r.Account, r.Setup, r.Session, f.PasswordHasher, f.Clock),
+		account: accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node),
 		node:    lightningapp.NewNodeService(r.Node, lnd, lnd, sse.NewNodeNotifier(bus)),
 		channel: lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus)),
 	}
@@ -94,30 +124,34 @@ func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Confi
 
 // InitHandlers builds HTTP adapters; hub holds the SSE clients of the stream route.
 func InitHandlers(s *services, hub *sse.Hub, conf *config.Config, readinessChecks ...common.ReadinessCheck) *handlers {
+	pages := web.NewHandler(s.node)
 	return &handlers{
-		user:        userhttp.NewHandler(s.user),
+		auth: authhttp.NewHandler(s.auth, s.setup, s.account, pages, authhttp.Config{
+			CookieSecure:  conf.CookieSecure,
+			BootstrapNode: conf.BootstrapNode,
+		}),
 		lightning:   lightninghttp.NewHandler(s.node, s.channel),
 		probe:       common.NewProbeHandler(readinessChecks...),
 		version:     common.NewVersionHandler(conf.Version),
 		streamEvent: common.NewStreamHandler(hub),
-		web:         web.NewHandler(s.node),
+		web:         pages,
 	}
 }
 
 // InitApp is the root composition entrypoint for the api binary.
-func InitApp(cfg *config.Config) (*sql.DB, Routers, error) {
+func InitApp(cfg *config.Config) (*App, error) {
 	db, err := InitDB(cfg)
 	if err != nil {
-		return nil, Routers{}, exception.NewError("Failed to initialize database", err)
+		return nil, exception.NewError("Failed to initialize database", err)
 	}
 	repos := InitRepositories(db, cfg)
 	factories := InitFactories()
 	hub := sse.NewHub()
 	bus, readinessChecks, err := InitBus(cfg, hub)
 	if err != nil {
-		return nil, Routers{}, exception.NewError("Failed to initialize the notification bus", err)
+		return nil, exception.NewError("Failed to initialize the notification bus", err)
 	}
 	services := InitServices(repos, factories, bus, cfg)
 	handlers := InitHandlers(services, hub, cfg, readinessChecks...)
-	return db, InitRouters(handlers), nil
+	return &App{DB: db, Routers: InitRouters(handlers), Setup: services.SetupService()}, nil
 }

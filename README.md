@@ -39,7 +39,7 @@ TODO :
 Be able to do a little web application to interract with and a lightning serveur running on simnet
 
 ## Disclaimer
-This is an educational playground for the simnet test network. It is not for real funds: do not run it on mainnet or with bitcoin of value (this is a recommendation, not a license restriction: the MIT License governs use). It has no authentication, no CSRF protection, no rate limiting and no security review. The software is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)).
+This is an educational playground for the simnet test network. It is not for real funds: do not run it on mainnet or with bitcoin of value (this is a recommendation, not a license restriction: the MIT License governs use). It has a basic authentication (accounts, sessions, same-origin check on writes), but no rate limiting and no security review. The software is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)).
 
 ## Checking the prerequis
 ```bash
@@ -100,6 +100,20 @@ Grafana (Kubernetes) :
 | Login    | `admin` |
 | Password | `kubectl get secret -n monitoring monitoring-grafana -o jsonpath="{.data.admin-password}" \| base64 --decode` |
 
+
+### Accounts
+Every page needs an account. A fresh install has none: the first visit shows the `/setup` page, which creates the admin account. It asks for a setup code printed in the api log (valid 24h; restart the api to get a new one):
+```bash
+# Docker compose
+docker compose logs api | grep "SETUP REQUIRED"
+# Kubernetes (each api pod logs its own code, any of them works)
+kubectl logs -n lightning-playground -l app=api -c api --tail=-1 | grep "SETUP REQUIRED"
+```
+The admin sees and drives every node, and is assigned `BOOTSTRAP_NODE` (default `lnd-0`). In the "Users" page the admin creates the other accounts and assigns them a node: a user only sees and drives that node. Everyone changes their own password from the menu entry with their username.
+
+The session cookie is marked `Secure` according to `COOKIE_SECURE`: `auto` (default, when the request came over HTTPS), `true` or `false` (set by docker compose).
+
+**Upgrading from a version without accounts:** the demo `users` table, the "Persons" page and `/api/v1/users` were removed, and every `/api/v1` call now needs a session cookie.
 
 ### First launch
 To use the lnd fonctionalities, you will need at least 2 lnd nodes with a wallet. A node without a wallet is shown as "No wallet" in the node list: click its 🆕 button to create one from the app. The app shows the 24-word seed once, in a dialog: write it down, it is not stored anywhere and cannot be shown again. Alternatively, create the wallet with `lncli` :

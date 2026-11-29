@@ -12,7 +12,7 @@
 │          API (HTTP, Go) - port app 8080                 │
 │  ├─ pages, assets, fragments HTMX (http/web, ...)       │
 │  ├─ http/lightning (nodes, channels, balance, payments) │
-│  ├─ http/user (demo users)                              │
+│  ├─ http/auth (accounts, sessions, access control)      │
 │  ├─ SSE (real-time payment events)                      │
 │  ├─ client gRPC vers LND                                │
 │  └─ port ops 9090 (/health, /ready, /metrics)           │
@@ -51,11 +51,11 @@
 - Expose une API HTTP (JSON, ou fragments HTML si la requête vient de HTMX) et un flux SSE (`/api/v1/stream-event`)
 - Port ops: `API_OPS_PORT` (9090), `/health`, `/ready`, `/metrics`, interne au cluster uniquement
 - Parle gRPC (avec macaroon + TLS, sauf pour les services `State` et `WalletUnlocker` qui n'en demandent pas) aux nœuds LND ; il n'expose pas de gRPC
-- Persiste les utilisateurs de démonstration dans PostgreSQL (migrations au démarrage)
+- Persiste les comptes et les sessions dans PostgreSQL (migrations au démarrage)
 - Les notifications SSE passent par NATS (core, `NATS_URL`) pour que plusieurs instances de l'API (2 réplicas sur Kubernetes) les reçoivent ; `/ready` dépend de la connexion à NATS (détails dans API_ARCHITECTURE.md)
 
 ### 2 bis. **PostgreSQL**
-- Table `users` (données de démo), accessible uniquement par l'API
+- Comptes, sessions et état du premier lancement, accessibles uniquement par l'API
 - Kubernetes : chart Bitnami (`make deploy-postgres`) ; Docker Compose : service `postgres`
 
 ### 3. **Bitcoin Network (BTCD)**

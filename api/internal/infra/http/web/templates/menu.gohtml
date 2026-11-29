@@ -7,17 +7,27 @@
 		</a>
 	</li>
 	<li>
-		<a class="flex items-center gap-2{{if eq .ActivePage "person"}} active{{end}}"
-			hx-get="/person"
-			hx-push-url="true">
-			🧑‍🤝‍🧑 Persons
-		</a>
-	</li>
-	<li>
 		<a class="flex items-center gap-2{{if eq .ActivePage "node"}} active{{end}}"
 			hx-get="/node"
 			hx-push-url="true">
 			⚡️ Lightning Node
 		</a>
+	</li>{{with .User}}{{if .IsAdmin}}
+	<li>
+		<a class="flex items-center gap-2{{if eq $.ActivePage "users"}} active{{end}}"
+			hx-get="/admin/users"
+			hx-push-url="true">
+			🧑‍🤝‍🧑 Users
+		</a>
+	</li>{{end}}
+	<li>
+		<a class="flex items-center gap-2{{if eq $.ActivePage "account"}} active{{end}}" title="My account"
+			hx-get="/account"
+			hx-push-url="true">
+			👤 {{.Username}}
+		</a>
 	</li>
+	<li>
+		<button type="button" hx-post="/api/v1/auth/logout" hx-swap="none">Log out</button>
+	</li>{{end}}
 </ul>{{end}}

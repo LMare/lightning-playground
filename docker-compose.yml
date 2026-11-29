@@ -12,6 +12,7 @@ services:
     environment:
       POSTGRES_DSN: postgres://appuser:apppassword@postgres:5432/appdb?sslmode=disable
       NATS_URL: nats://nats:4222
+      COOKIE_SECURE: "false"   # served over plain HTTP
     volumes:
       - lnd-0_data:/app/node-storage/lnd-0
       - lnd-1_data:/app/node-storage/lnd-1

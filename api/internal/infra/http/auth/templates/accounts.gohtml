@@ -1,0 +1,47 @@
+<table class="table table-zebra table-sm table-bordered">
+	<thead>
+		<tr>
+			<th scope="col">Username</th>
+			<th scope="col">Role</th>
+			<th scope="col">Node</th>
+		</tr>
+	</thead>
+	<tbody>
+		{{range .Accounts}}
+		<tr>
+			<th scope="row">{{.Username}}</th>
+			<td>{{.Role}}</td>
+			<td>
+				{{if eq .Role "user"}}
+				<form class="flex items-center gap-2" hx-put="/api/v1/accounts/node" hx-swap="none">
+					<input type="hidden" name="accountId" value="{{.ID}}">
+					<label class="sr-only" for="node-of-{{.ID}}">Node of {{.Username}}</label>
+					<select id="node-of-{{.ID}}" name="nodeId" class="border px-2 py-1 rounded">
+						<option value="">No node</option>
+						{{if .NodeID}}<option value="{{.NodeID}}" selected>{{.NodeID}}</option>{{end}}
+						{{range $.FreeNodes}}<option value="{{.}}">{{.}}</option>{{end}}
+					</select>
+					<button type="submit" class="border border-gray-300 p-1 rounded text-sm">Save</button>
+				</form>
+				{{else}}{{.NodeID}}{{end}}
+			</td>
+		</tr>
+		{{end}}
+	</tbody>
+</table>
+
+<h3 id="create-user-title" class="text-lg font-semibold mt-4 mb-2">New user</h3>
+<form aria-labelledby="create-user-title" class="flex flex-col gap-2" hx-post="/api/v1/accounts" hx-swap="none">
+	<label for="new-user-name">Username</label>
+	<input type="text" id="new-user-name" name="username" autocomplete="off" required maxlength="32" class="border px-2 py-1 rounded">
+	<label for="new-user-password">Initial password</label>
+	<input type="password" id="new-user-password" name="password" autocomplete="new-password" required class="border px-2 py-1 rounded">
+	<label for="new-user-confirm">Confirm password</label>
+	<input type="password" id="new-user-confirm" name="confirm" autocomplete="new-password" required class="border px-2 py-1 rounded">
+	<label for="new-user-node">Node</label>
+	<select id="new-user-node" name="nodeId" class="border px-2 py-1 rounded">
+		<option value="">No node</option>
+		{{range .FreeNodes}}<option value="{{.}}">{{.}}</option>{{end}}
+	</select>
+	<button type="submit" class="self-end border border-gray-300 p-1 rounded text-sm">Create user</button>
+</form>

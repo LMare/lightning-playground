@@ -21,6 +21,8 @@ type Config struct {
 	Version         string
 	DSN             string
 	NATSURL         string // empty: no NATS, notifications stay in the process
+	CookieSecure    string // Secure flag of the session cookie: "auto" (follows the request), "true" or "false"
+	BootstrapNode   string // node given to the admin by the first-run setup
 }
 
 var (
@@ -46,6 +48,8 @@ func Load() *Config {
 			Version:         getEnv("APP_VERSION", "0.1.0"),
 			DSN:             getEnv("POSTGRES_DSN", "postgres://user:password@localhost:5432/mydb?sslmode=disable"),
 			NATSURL:         getEnv("NATS_URL", ""),
+			CookieSecure:    getEnv("COOKIE_SECURE", "auto"),
+			BootstrapNode:   getEnv("BOOTSTRAP_NODE", "lnd-0"),
 		}
 	})
 

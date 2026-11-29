@@ -19,11 +19,17 @@ type Handler struct {
 	channelService *application.ChannelService
 }
 
-// nodeIDFromRequest reads and validates the "id" parameter; it writes the error response when invalid.
-func nodeIDFromRequest(response http.ResponseWriter, request *http.Request, message string) (domain.NodeID, bool) {
+// nodeIDFromRequest reads and validates the "id" parameter, and checks that the signed-in account
+// may act on that node. It writes the error response when it returns false. Every node route goes
+// through it.
+func (h *Handler) nodeIDFromRequest(response http.ResponseWriter, request *http.Request, message string) (domain.NodeID, bool) {
 	id, err := domain.ParseNodeID(request.FormValue("id"))
 	if err != nil {
 		common.FailCheck(response, request, message, nil)
+		return "", false
+	}
+	if !common.ViewerOf(request).CanAccess(id) {
+		common.Forbidden(response, "You cannot act on this node.")
 		return "", false
 	}
 	return id, true
@@ -90,7 +96,7 @@ func (h *Handler) HandleUnlockWallet(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "Invalid request.", nil)
 		return
 	}
-	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing or invalid node id.")
 	if !ok {
 		return
 	}
@@ -130,7 +136,7 @@ func (h *Handler) HandleCreateWallet(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "Invalid request.", nil)
 		return
 	}
-	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing or invalid node id.")
 	if !ok {
 		return
 	}
@@ -164,7 +170,7 @@ func (h *Handler) HandleCreateWallet(response http.ResponseWriter, request *http
 
 // get the list of node
 func (h *Handler) HandleListOfNodes(response http.ResponseWriter, request *http.Request) {
-	nodes, err := h.nodeService.ListNodes(request.Context())
+	nodes, err := h.nodeService.ListNodes(request.Context(), common.ViewerOf(request))
 	if err != nil {
 		common.Fail(response, request, "Error on listing nodes", err)
 		return
@@ -181,7 +187,7 @@ func (h *Handler) HandleListOfNodes(response http.ResponseWriter, request *http.
 
 // get the URI of the node
 func (h *Handler) HandleShowUri(response http.ResponseWriter, request *http.Request) {
-	id, ok := nodeIDFromRequest(response, request, "Pas d'id transmis")
+	id, ok := h.nodeIDFromRequest(response, request, "Pas d'id transmis")
 	if !ok {
 		return
 	}
@@ -201,7 +207,7 @@ func (h *Handler) HandleShowUri(response http.ResponseWriter, request *http.Requ
 
 // get the info of one Node
 func (h *Handler) HandleNodeInfo(response http.ResponseWriter, request *http.Request) {
-	id, ok := nodeIDFromRequest(response, request, "Pas d'id transmis")
+	id, ok := h.nodeIDFromRequest(response, request, "Pas d'id transmis")
 	if !ok {
 		return
 	}
@@ -227,7 +233,7 @@ func (h *Handler) HandleAddPeer(response http.ResponseWriter, request *http.Requ
 		return
 	}
 
-	id, ok := nodeIDFromRequest(response, request, "Pas d'id transmis")
+	id, ok := h.nodeIDFromRequest(response, request, "Pas d'id transmis")
 	if !ok {
 		return
 	}
@@ -252,7 +258,7 @@ func (h *Handler) HandleOpenChannel(response http.ResponseWriter, request *http.
 		return
 	}
 
-	id, ok := nodeIDFromRequest(response, request, "Pas d'id transmis")
+	id, ok := h.nodeIDFromRequest(response, request, "Pas d'id transmis")
 	if !ok {
 		return
 	}
@@ -282,7 +288,7 @@ func (h *Handler) HandleCreateInvoice(response http.ResponseWriter, request *htt
 		return
 	}
 
-	id, ok := nodeIDFromRequest(response, request, "Pas d'id transmis")
+	id, ok := h.nodeIDFromRequest(response, request, "Pas d'id transmis")
 	if !ok {
 		return
 	}
@@ -312,7 +318,7 @@ func (h *Handler) HandleMakePayment(response http.ResponseWriter, request *http.
 		return
 	}
 
-	id, ok := nodeIDFromRequest(response, request, "Missing ID")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing ID")
 	if !ok {
 		return
 	}
@@ -360,7 +366,7 @@ func (h *Handler) HandleUpdateNodeAlias(response http.ResponseWriter, request *h
 		common.FailCheck(response, request, "Missing color", nil)
 		return
 	}
-	id, ok := nodeIDFromRequest(response, request, "Missing ID")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing ID")
 	if !ok {
 		return
 	}
@@ -380,7 +386,7 @@ func (h *Handler) HandleUpdateNodeAlias(response http.ResponseWriter, request *h
 
 // HandleListChannels lists the open and pending channels of a node.
 func (h *Handler) HandleListChannels(response http.ResponseWriter, request *http.Request) {
-	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing or invalid node id.")
 	if !ok {
 		return
 	}
@@ -401,7 +407,7 @@ func (h *Handler) HandleListChannels(response http.ResponseWriter, request *http
 
 // HandleGetBalance returns the on-chain and channel balances of a node.
 func (h *Handler) HandleGetBalance(response http.ResponseWriter, request *http.Request) {
-	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing or invalid node id.")
 	if !ok {
 		return
 	}
@@ -430,7 +436,7 @@ func (h *Handler) HandleCloseChannel(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "Invalid request.", nil)
 		return
 	}
-	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing or invalid node id.")
 	if !ok {
 		return
 	}
