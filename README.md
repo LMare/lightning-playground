@@ -7,7 +7,13 @@
 
 
 
-Personnal projet as playground to discover and improve skill on  :
+This project started as a small Go/HTMX web app interacting with a Lightning Network node on simnet.
+It has since grown into a full Kubernetes playground featuring Prometheus/Grafana monitoring and a modern ELT pipeline (Postgres → MinIO → DuckDB → dbt) orchestrated with Prefect.
+
+## Fonctionnal Prupose
+Little web application which interract with a network of lightning servers running on simnet to create channel and  send transactions between nodes.
+
+Personnal projet as playground to discover and improve skill on technical aspect :
 
 Stack :
   - Golang
@@ -22,22 +28,6 @@ Stack :
   - Kubernetes / HELM
   - monitoring : Prometheus + Grafana (dashboard/panel for metrics)
 
-TODO :
-  - Warehouse + ELT : Stack identified : DuckDB + dbt + Perfect (Airflow in a second time ?)
-  - archi hexagonal to complete TI for test cover
-  - monitoring (alerts)
-  - monitoring (logs)
-  - Wallet creation (`InitWallet`, still done with lncli) to be handled by the api via gRPC `WalletUnlocker` service.
-  - Define NetworkPolicies to restrict communication paths (ingress ↔ api ↔ LND ↔ btcd) ?
-  - infra as code (Terraform + kubernetes with Kind) ?
-  - LLM
-
-
----------------------------------------------------------------------------------------------
-
-
-## Prupose
-Be able to do a little web application to interract with and a lightning serveur running on simnet
 
 ## Checking the prerequis
 ```bash
@@ -67,13 +57,13 @@ The api serves the web interface itself (no separate frontend service). Its app 
 kubectl delete deploy/frontend svc/frontend ingress/frontend-ingress -n lightning-playground
 ```
 
-**Upgrading an existing Kubernetes cluster (one time, NATS):** the SSE notifications go through a NATS server (`kubernetes/manifests/nats/`, deployed with the manifests, not with Helm). Earlier attempts installed a Helm release named `nats`, in the `lightning-playground` namespace and in `nats-lab`. `kubectl apply -R` does not remove them. If they exist, run once, before `make deploy` (the commands delete resources):
+**Upgrading an existing Kubernetes cluster (one time, NATS):** the SSE notifications go through a NATS server (`kubernetes/manifests/nats/`, deployed with the manifests, not with Helm). Earlier attempts installed a Helm release named `nats`, in the `lightning-playground` namespace and in `nats-lab`. `kubectl apply -R` does not remove them. If they exist, run once, before `make deploy-manifests` (the commands delete resources):
 ```bash
 helm uninstall nats -n lightning-playground
 helm uninstall nats -n nats-lab
 kubectl delete ns nats-lab
 ```
-Then load the NATS image in kind and redeploy: `make load-images` and `make deploy`.
+Then load the NATS image in kind and redeploy: `make load-images` and `make deploy-manifests`.
 
 **Upgrading an existing Kubernetes cluster (one time, `backend` renamed to `api`):** the deployment, service, service account, ServiceMonitor and Grafana dashboard ConfigMap were renamed. `kubectl apply -R` does not delete them, so the old `backend` pod would keep running next to `api` and Prometheus would scrape both. Run once:
 ```bash
@@ -85,7 +75,7 @@ Then rebuild and load the images under their new names (`lightning-playground-ap
 ```bash
 docker buildx bake api sidecars
 make load-images
-make deploy
+make deploy-manifests
 ```
 If your local `.env` still sets `BACKEND_PORT`, `BACKEND_OPS_PORT` or `BACKEND_URL`, rename them to `API_PORT` and `API_OPS_PORT` (`BACKEND_URL` no longer exists). The old keys are silently ignored and the defaults (8080, 9090) are used.
 
@@ -195,6 +185,53 @@ kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 1
 kubectl scale statefulset lnd --replicas=5
 ```
 
+---------------------------------------------------------------------------------------------
+
 ## Note :
 The app works with a LND customised [LMare/lnd](https://github.com/LMare/lnd/tree/feature/gRPC-alias-color).
 This version allow to modify the alias and the color of the node LND by gRPC call.
+
+-------------------------------------------------------------------------------------------
+## Working in progress
+
+Rapport pas à pas du pipeline ELT (où il en est, blocages et commandes de déploiement, exercices) : [docs-schema/ELT_PIPELINE.md](docs-schema/ELT_PIPELINE.md)
+
+StatefulSet: duckdb
+  - [] container: duckdb-sql-server : execute and return des SQL request on the warehouse.duckdb
+  - [X] container: duckdb-elt-service : mini server for the 
+      * [X] load with incremental merge
+      * [X] dbt
+        - [] dbt scripts 
+  - [X] volume: warehouse.duckdb
+
+StatefulSet: [X] minio (helm)
+
+StatefulSet: [X] postges (helm)
+
+Deployment: prefect-worker
+  - [X] prefect-server : orchestrate flow 
+  - [X] prefect-worker : client that call the server in loop and then create ephemeral pod to execute the flow
+  - [] flow
+       - [X] export posgres to minio : format parquet
+       - [X] trigger duckdb-elt-service : load
+       - [X] trigger duckdb-elt-service : dbt
+  - [X] load the flow in the server : `make deploy-flows`, then `make run-flow`
+
+Deployment: [] Dashboard backend  : go app that call duckdb-sql-server to return analytics data
+Deployment: [] Dashboard frontend : with React
+
+Deployment: api (lightning)
+  - [] trace event in posgres to have data for the process   
+
+
+---------------------------------------------------------------------------------------------
+## TODO 
+  - Warehouse + ELT : Stack identified : DuckDB + dbt + Perfect (Airflow in a second time ?)
+  - archi hexagonal to complete TI for test cover
+  - monitoring (alerts)
+  - monitoring (logs)
+  - Wallet creation (`InitWallet`, still done with lncli) to be handled by the api via gRPC `WalletUnlocker` service.
+  - Define NetworkPolicies to restrict communication paths (ingress ↔ api ↔ LND ↔ btcd) ?
+  - infra as code (Terraform + kubernetes with Kind) ?
+  - LLM
+

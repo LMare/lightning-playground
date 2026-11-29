@@ -1,3 +1,5 @@
 api/Dockerfile
 sidecar/Dockerfile
 docker-compose.yml
+docker/duckdb-elt-service/Dockerfile
+docker/duckdb-sql-server/Dockerfile

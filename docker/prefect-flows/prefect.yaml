@@ -1,0 +1,29 @@
+# Deployment definitions registered in the Prefect server by `make deploy-flows`.
+# That command runs `prefect deploy` inside the flow image; the worker in the cluster runs the flows.
+
+# How a flow run finds its code: it is baked into the image.
+pull:
+  - prefect.deployments.steps.set_working_directory:
+      directory: /opt/prefect
+
+deployments:
+  - name: simnet
+    entrypoint: flows/flows.py:elt_master_flow
+    work_pool:
+      name: mon-pool-k8s
+      # Values filled into the default Kubernetes base job template of the work pool.
+      # No PREFECT_API_URL: the worker adds its own to each job pod.
+      job_variables:
+        # `make bump-version` keeps this tag in sync with version.txt.
+        image: LMare/prefect-flows:v0.3.1
+        # kind has no registry: the image must already be on the node (`make load-images`).
+        image_pull_policy: IfNotPresent
+        namespace: data
+        env:
+          # "{{ $NAME }}" is replaced at deploy time by the environment variable NAME,
+          # which `make deploy-flows` reads from the Kubernetes Secrets. No secret value here.
+          PG_CONN: "postgresql://appuser:{{ $PG_PASSWORD }}@postgres-postgresql.lightning-playground.svc.cluster.local:5432/appdb"
+          DUCKDB_SERVICE: "http://duckdb-headless.data.svc.cluster.local:8000"
+          MINIO_ENDPOINT: "minio.data.svc.cluster.local:9000"
+          MINIO_ACCESS_KEY: "{{ $MINIO_ACCESS_KEY }}"
+          MINIO_SECRET_KEY: "{{ $MINIO_SECRET_KEY }}"

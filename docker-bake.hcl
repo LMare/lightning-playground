@@ -36,11 +36,17 @@ group "app-alpine" {
 group "api" {
 	targets = ["api-alpine", "api-scratch"]
 }
+
 group "sidecars" {
 	targets = ["sidecar-api", "sidecar-lnd", "sidecar-btcd"]
 }
+
+group "data" {
+  targets = ["duckdb-elt-service", "prefect-flows"]
+}
+
 group "default" {
-	targets = ["api", "btcd", "lnd", "sidecars"]
+	targets = ["api", "btcd", "lnd", "sidecars", "data"]
 }
 
 
@@ -117,4 +123,17 @@ target "sidecar-btcd" {
   args = { TYPE_SIDECAR = "btcd" }
   inherits = ["common-app-args"]
   tags = ["LMare/lightning-playground-sidecar-btcd:${APP_VERSION}"]
+}
+
+
+target "duckdb-elt-service" {
+  context = "./docker/duckdb-elt-service"
+  dockerfile = "Dockerfile"
+  tags = ["LMare/duckdb-elt-service:${APP_VERSION}"]
+}
+
+target "prefect-flows" {
+  context = "./docker/prefect-flows"
+  dockerfile = "Dockerfile"
+  tags = ["LMare/prefect-flows:${APP_VERSION}"]
 }

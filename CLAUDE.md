@@ -22,7 +22,8 @@ docker buildx bake                 # build all images (docker-bake.hcl)
 docker compose up -d               # app (UI + API) on :3000 -> api :8080
 make all                           # Kubernetes: bake, kind cluster, load images, postgres (helm), deploy, hosts, monitoring
 make refresh-new-version           # bump version.txt (sed across yaml/env/bake files), rebuild app images, reload, redeploy
-make check-deps                    # verify docker/kind/kubectl/buildx/helm
+make check-deps                    # verify docker/kind/kubectl/buildx/helm/curl
+make deploy-flows                  # register the ELT flow in the cluster Prefect server (after bake-app + load-images; rerun after each version bump or flow change)
 ```
 
 LND wallets must be created manually on first launch (`lncli --network=simnet create` in each lnd container/pod); see README.md.
@@ -76,4 +77,4 @@ Only the `users` table exists (demo data): `migrations/0001_create_user_table.{u
 
 `docs-schema/` holds the human-written architecture docs: `API_ARCHITECTURE.md` (API hexagonal layout, routes, flows; up to date, keep it in sync with the code), ARCHITECTURE.md and DETAILED_FLOWS.md (system overview; api parts updated), KUBERNETES_ARCHITECTURE.md (not reviewed against the manifests), plus Mermaid sources. `HowTo.md` has misc setup notes (gRPC client generation, btcd image, lncli).
 
-Other infra: `docker-compose.yml`, `docker-bake.hcl`, `kubernetes/` (manifests + Helm monitoring chart, Prometheus/Grafana). `docker/` is gitignored (ELT work lives on `feature/elt-pipeline`). Version is single-sourced in `version.txt`.
+Other infra: `docker-compose.yml`, `docker-bake.hcl`, `kubernetes/` (manifests + Helm monitoring chart, Prometheus/Grafana). `docker/` is tracked: it holds the ELT images (`docker/duckdb-elt-service/`, `docker/prefect-flows/`; see `docs-schema/ELT_PIPELINE.md`). Version is single-sourced in `version.txt`.
