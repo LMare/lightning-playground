@@ -1,5 +1,6 @@
 <input type="hidden" id="selected-node" name="selected" value="{{.ID}}">
 
+{{if eq .Availability "usable"}}
 <!-- Node: info and URI -->
 <section aria-labelledby="panel-node-title" class="bg-base-100 p-4 rounded-box shadow-md">
 	<h2 id="panel-node-title" class="text-xl font-semibold mb-3"><span aria-hidden="true">⚡️</span> Node</h2>
@@ -150,3 +151,25 @@
 		</form>
 	</div>
 </dialog>
+{{else}}
+<!-- Blocked panel: the node cannot be used yet. No lazy loads, no forms. -->
+<section id="node-unavailable" aria-labelledby="panel-unavailable-title" data-availability="{{.Availability}}"
+	class="bg-base-100 p-4 rounded-box shadow-md"
+	hx-get="/node/panel?id={{.ID}}" hx-trigger="node-state-changed from:body" hx-target="#node-panel" hx-swap="innerHTML">
+	<h2 id="panel-unavailable-title" class="text-xl font-semibold mb-3"><span aria-hidden="true">⚡️</span> Node {{.ID}}</h2>
+	{{if eq .Availability "locked"}}
+	<p class="text-sm text-gray-700 mb-2">This node's wallet is locked. Unlock it to see its details.</p>
+	<button type="button" class="border border-gray-300 p-1 rounded text-sm" data-unlock-id="{{.ID}}" onclick="openUnlockDialog(this.dataset.unlockId)">🔓 Unlock wallet</button>
+	{{else if eq .Availability "no_wallet"}}
+	<p class="text-sm text-gray-700 mb-2">This node has no wallet yet. Create one to start using it.</p>
+	<button type="button" class="border border-gray-300 p-1 rounded text-sm" data-create-wallet-id="{{.ID}}" onclick="openCreateWalletDialog(this.dataset.createWalletId)">🆕 Create wallet</button>
+	{{else if eq .Availability "starting"}}
+	<p class="text-sm text-gray-700 mb-2">This node is starting. It will become available in a moment.</p>
+	{{else}}
+	<p class="text-sm text-gray-700 mb-2">This node could not be reached.</p>
+	{{end}}
+	<div class="mt-2">
+		<button type="button" class="border border-gray-300 p-1 rounded text-sm" hx-get="/node/panel?id={{.ID}}" hx-target="#node-panel" hx-swap="innerHTML">↻ Refresh</button>
+	</div>
+</section>
+{{end}}

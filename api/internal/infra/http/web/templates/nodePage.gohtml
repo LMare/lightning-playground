@@ -19,7 +19,7 @@
 					class="cursor-pointer"
 					hx-get="/api/v1/lightning/nodes"
 					hx-include="#selected-node"
-					hx-trigger="load, node-selected from:body, alias-updated from:body, wallet-unlocked from:body, every 3s [document.querySelector('#table-nodes-body tr[data-starting]')]"
+					hx-trigger="load, node-selected from:body, alias-updated from:body, wallet-unlocked from:body, node-state-changed from:body, wallet-created from:body"
 					hx-target="this"
 					hx-swap="innerHTML">
 
@@ -51,6 +51,32 @@
 			</div>
 		</dialog>
 
+		<!-- Create wallet popup -->
+		<dialog id="create-wallet-dialog" class="modal" aria-labelledby="create-wallet-title">
+			<div class="modal-box">
+				<h3 id="create-wallet-title" class="text-lg font-semibold mb-2">🆕 Create wallet</h3>
+				<form
+					id="create-wallet-form"
+					hx-post="/api/v1/lightning/wallet/create"
+					hx-target="#wallet-seed"
+					hx-swap="innerHTML"
+					hx-on="htmx:afterRequest: this.querySelector('#create-wallet-password').value = ''; this.querySelector('#create-wallet-confirm').value = ''">
+					<input type="hidden" name="id" id="create-wallet-id" />
+					<label for="create-wallet-password" class="text-base text-gray-700">Wallet password</label>
+					<input type="password" name="password" id="create-wallet-password" autocomplete="new-password" minlength="8" required class="border px-2 py-1 rounded w-full" />
+					<label for="create-wallet-confirm" class="text-base text-gray-700">Confirm password</label>
+					<input type="password" name="confirm" id="create-wallet-confirm" autocomplete="new-password" minlength="8" required class="border px-2 py-1 rounded w-full" />
+					<div class="modal-action">
+						<button type="button" class="border border-gray-300 p-1 rounded text-sm" onclick="document.getElementById('create-wallet-dialog').close()">Cancel</button>
+						<button type="submit" class="border border-gray-300 p-1 rounded text-sm">Create</button>
+					</div>
+				</form>
+			</div>
+		</dialog>
+
+		<!-- Where the recovery seed dialog, rendered by the server, is inserted once -->
+		<div id="wallet-seed"></div>
+
 	</aside>
 
 	<!-- Main column: panel of the selected node (GET /node/panel) -->
@@ -67,6 +93,15 @@
 		document.getElementById("unlock-id").value = nodeId;
 		document.getElementById("unlock-password").value = "";
 		document.getElementById("unlock-dialog").showModal();
+	}
+
+	/************************* Create wallet dialog (client UI state) ****************************/
+
+	function openCreateWalletDialog(nodeId) {
+		document.getElementById("create-wallet-id").value = nodeId;
+		document.getElementById("create-wallet-password").value = "";
+		document.getElementById("create-wallet-confirm").value = "";
+		document.getElementById("create-wallet-dialog").showModal();
 	}
 
 	/************************* Edit alias (show / hide the form) ****************************/

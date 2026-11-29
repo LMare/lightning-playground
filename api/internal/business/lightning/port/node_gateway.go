@@ -22,6 +22,24 @@ type WalletGateway interface {
 	Unlock(ctx context.Context, id domain.NodeID, password []byte) error
 	// GetBalance returns the on-chain and channel balances. An error means the node could not be queried.
 	GetBalance(ctx context.Context, id domain.NodeID) (domain.Balance, error)
+	// Create generates a seed and initialises the wallet with it and the password (no aezeed
+	// passphrase). It returns domain.ErrWalletAlreadyExists, or another error if the node is unreachable.
+	Create(ctx context.Context, id domain.NodeID, password []byte) (domain.RecoverySeed, error)
+	// SubscribeState streams the wallet state (current one first) until ctx ends; the caller must Close it.
+	SubscribeState(ctx context.Context, id domain.NodeID) (WalletStateStream, error)
+}
+
+// WalletStateStream yields wallet state updates; Recv returns io.EOF at the end.
+type WalletStateStream interface {
+	Recv() (domain.WalletState, error)
+	Close() error
+}
+
+// NodeNotifier tells the browsers about node state changes. Best effort, never blocks.
+type NodeNotifier interface {
+	StateChanged(id domain.NodeID)                         // every client: refresh what shows this node
+	Ready(recipient domain.Recipient, id domain.NodeID)    // the initiator: the node can be used
+	NotReady(recipient domain.Recipient, id domain.NodeID) // the initiator: the follow ended without a usable node
 }
 
 // ChannelGateway is the outbound port to connect a node to the network.

@@ -48,12 +48,22 @@ func assertNoUnlockCall(t *testing.T, h *testsupport.TestHarness) {
 	h.GrpcFactory.WalletUnlocker.AssertNotCalled(t, "UnlockWallet", mock.Anything, mock.Anything)
 }
 
+// mockFollowSucceedsImmediately stubs the follow started after a successful unlock/create so it
+// ends quickly (one state, one successful probe) instead of hitting unmocked calls or timing out.
+// The follow itself (node-state events, the terminal toast) is exercised in live_status_test.go.
+func mockFollowSucceedsImmediately(h *testsupport.TestHarness) {
+	h.GrpcFactory.State.On("SubscribeState", mock.Anything, mock.Anything).
+		Return(&testsupport.StateStream{Updates: []*lnrpc.SubscribeStateResponse{{State: lnrpc.WalletState_SERVER_ACTIVE}}}, nil).Maybe()
+	h.GrpcFactory.Lightning.On("GetInfo", mock.Anything, mock.Anything).Return(&lnrpc.GetInfoResponse{}, nil).Maybe()
+}
+
 func TestUnlock_Success_HTMX(t *testing.T) {
 	h := testsupport.NewTestHarness()
 	stateIs(h, lnrpc.WalletState_LOCKED)
 	h.GrpcFactory.WalletUnlocker.On("UnlockWallet", mock.Anything, mock.MatchedBy(func(r *lnrpc.UnlockWalletRequest) bool {
 		return string(r.WalletPassword) == pwd
 	})).Return(&lnrpc.UnlockWalletResponse{}, nil)
+	mockFollowSucceedsImmediately(h)
 
 	rr := doHTMX(h, http.MethodPost, unlockPath, unlockForm())
 
@@ -68,6 +78,7 @@ func TestUnlock_Success_NoHTMX(t *testing.T) {
 	h := testsupport.NewTestHarness()
 	stateIs(h, lnrpc.WalletState_LOCKED)
 	h.GrpcFactory.WalletUnlocker.On("UnlockWallet", mock.Anything, mock.Anything).Return(&lnrpc.UnlockWalletResponse{}, nil)
+	mockFollowSucceedsImmediately(h)
 
 	rr := doPlain(h, http.MethodPost, unlockPath, unlockForm())
 
@@ -194,6 +205,7 @@ func TestUnlock_PasswordNeverLeaks(t *testing.T) {
 		"success": func(h *testsupport.TestHarness) {
 			stateIs(h, lnrpc.WalletState_LOCKED)
 			h.GrpcFactory.WalletUnlocker.On("UnlockWallet", mock.Anything, mock.Anything).Return(&lnrpc.UnlockWalletResponse{}, nil)
+			mockFollowSucceedsImmediately(h)
 		},
 		"wrong password": func(h *testsupport.TestHarness) {
 			stateIs(h, lnrpc.WalletState_LOCKED)
@@ -232,6 +244,4 @@ func TestHTMX_ListNodes_UnlockButton(t *testing.T) {
 
 	assert.Contains(t, render(lnrpc.WalletState_LOCKED), `data-unlock-id="lnd-0"`)
 	assert.NotContains(t, render(lnrpc.WalletState_SERVER_ACTIVE), "data-unlock-id")
-	assert.Contains(t, render(lnrpc.WalletState_RPC_ACTIVE), "data-starting")
-	assert.NotContains(t, render(lnrpc.WalletState_SERVER_ACTIVE), "data-starting")
 }

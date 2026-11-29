@@ -95,6 +95,7 @@ func initAppRouter(handlers *handlers, m *metrics) http.Handler {
 	router.addAPI("/lightning/nodeInfo", http.MethodGet, handlers.lightning.HandleNodeInfo)
 	router.addAPI("/lightning/payment", http.MethodPost, handlers.lightning.HandleMakePayment)
 	router.addAPI("/lightning/peer", http.MethodPost, handlers.lightning.HandleAddPeer)
+	router.addAPI("/lightning/wallet/create", http.MethodPost, handlers.lightning.HandleCreateWallet)
 	router.addAPI("/lightning/wallet/unlock", http.MethodPost, handlers.lightning.HandleUnlockWallet)
 	router.addAPI("/lightning/uri", http.MethodGet, handlers.lightning.HandleShowUri)
 

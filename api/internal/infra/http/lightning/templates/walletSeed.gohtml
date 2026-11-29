@@ -1,0 +1,19 @@
+{{define "walletSeed.gohtml"}}<dialog id="wallet-seed-dialog" class="modal" hx-history="false" data-auto-open data-remove-on-close aria-labelledby="wallet-seed-title">
+	<div class="modal-box">
+		<h2 id="wallet-seed-title" class="text-lg font-semibold mb-2">Recovery seed of {{.NodeID}}</h2>
+		<p class="text-sm text-gray-700 mb-2">
+			<strong>Write these 24 words down and keep them safe.</strong> They are shown once and
+			are the only way to recover this wallet; the playground never stores them.
+		</p>
+		<ol id="wallet-seed-words" class="grid grid-cols-2 gap-1 text-sm">
+			{{range .Words}}<li>{{.}}</li>
+			{{end}}
+		</ol>
+		<div class="modal-action">
+			<form method="dialog">
+				<button type="submit" class="border border-gray-300 p-1 rounded text-sm">I have saved it</button>
+			</form>
+		</div>
+	</div>
+</dialog>
+{{end}}

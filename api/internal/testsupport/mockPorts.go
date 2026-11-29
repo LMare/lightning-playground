@@ -80,11 +80,45 @@ func (m *MockWalletGateway) GetBalance(ctx context.Context, id domain.NodeID) (d
 	return b, args.Error(1)
 }
 
+func (m *MockWalletGateway) Create(ctx context.Context, id domain.NodeID, password []byte) (domain.RecoverySeed, error) {
+	args := m.Called(ctx, id, password)
+	seed, _ := args.Get(0).(domain.RecoverySeed)
+	return seed, args.Error(1)
+}
+
+func (m *MockWalletGateway) SubscribeState(ctx context.Context, id domain.NodeID) (port.WalletStateStream, error) {
+	args := m.Called(ctx, id)
+	stream, _ := args.Get(0).(port.WalletStateStream)
+	return stream, args.Error(1)
+}
+
 // MockPaymentNotifier mocks port.PaymentNotifier.
 type MockPaymentNotifier struct{ mock.Mock }
 
 func (m *MockPaymentNotifier) Watch(recipient domain.Recipient, progress port.PaymentProgress) {
 	m.Called(recipient, progress)
+}
+
+// MockWalletStateStream mocks port.WalletStateStream.
+type MockWalletStateStream struct{ mock.Mock }
+
+func (m *MockWalletStateStream) Recv() (domain.WalletState, error) {
+	args := m.Called()
+	state, _ := args.Get(0).(domain.WalletState)
+	return state, args.Error(1)
+}
+
+func (m *MockWalletStateStream) Close() error { return m.Called().Error(0) }
+
+// MockNodeNotifier mocks port.NodeNotifier.
+type MockNodeNotifier struct{ mock.Mock }
+
+func (m *MockNodeNotifier) StateChanged(id domain.NodeID) { m.Called(id) }
+func (m *MockNodeNotifier) Ready(recipient domain.Recipient, id domain.NodeID) {
+	m.Called(recipient, id)
+}
+func (m *MockNodeNotifier) NotReady(recipient domain.Recipient, id domain.NodeID) {
+	m.Called(recipient, id)
 }
 
 var (
@@ -93,4 +127,5 @@ var (
 	_ port.PaymentGateway  = (*MockPaymentGateway)(nil)
 	_ port.PaymentNotifier = (*MockPaymentNotifier)(nil)
 	_ port.WalletGateway   = (*MockWalletGateway)(nil)
+	_ port.NodeNotifier    = (*MockNodeNotifier)(nil)
 )

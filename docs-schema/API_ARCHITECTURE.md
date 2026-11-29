@@ -87,9 +87,9 @@ api/
 | Couche | Contenu |
 |--------|---------|
 | `domain` | `NodeID` (validé : lettres, chiffres, `_`, `-`), `NodeSummary` (avec `WalletState`), `NodeInfo`, `PeerAddress` (`pubkey@host`), `Channel` (canal ouvert ou en attente : `Point`, `RemotePubKey`, `CapacitySat`, `LocalBalanceSat`, `RemoteBalanceSat`, `Status`, méthode `IsClosable`), `ChannelPoint` (`txid:index`, parsé par `ParseChannelPoint` : txid de 64 hex en minuscules, index `uint32`), `ChannelStatus` (`active`, `inactive`, `pending_open`, `closing`, `force_closing`), `PaymentUpdate`, `WalletState` (`IsReady` : `rpc_active` et `server_active`), `Balance` (`OnChainBalance` confirmé/non confirmé/verrouillé/réserve anchor, `ChannelBalance` local/distant/pending-open/unsettled ; `TotalSat` calculé dans le domaine), erreurs métier (`ErrWalletNotReady`, `ErrInvalidNodeID`, `ErrInvalidPeerAddress`, `ErrInvalidAmount`, `ErrInvalidChannelPoint`, `ErrChannelNotFound`, `ErrChannelNotClosable`, `ErrChannelPeerOffline`) |
-| `port` (sortants) | `NodeRepository`, `NodeInspector` (`GetSummary`, `GetWalletState`, `GetInfo`, `UpdateAppearance`), `WalletGateway` (`Unlock`, `GetBalance`), `ChannelGateway` (`AddPeer`, `OpenChannel`, `ListChannels`, `CloseChannel`), `PaymentGateway`, `PaymentProgress`, `PaymentNotifier` |
-| `application` | `NodeService` (lister, infos, URI, alias/couleur, déverrouillage du wallet, solde), `ChannelService` (peer, ouverture, liste et fermeture de canaux, facture, paiement) |
-| adaptateurs | `grpc/lnd.Gateway` implémente `NodeInspector` + `WalletGateway` + `ChannelGateway` + `PaymentGateway` ; `filesystem` → `NodeRepository` ; `sse.PaymentNotifier` → `PaymentNotifier` ; `http/lightning` appelle les services |
+| `port` (sortants) | `NodeRepository`, `NodeInspector` (`GetSummary`, `GetWalletState`, `GetInfo`, `UpdateAppearance`), `WalletGateway` (`Unlock`, `Create`, `SubscribeState`, `GetBalance`), `ChannelGateway` (`AddPeer`, `OpenChannel`, `ListChannels`, `CloseChannel`), `PaymentGateway`, `PaymentProgress`, `PaymentNotifier`, `NodeNotifier` (`StateChanged`, `Ready`, `NotReady`) |
+| `application` | `NodeService` (lister, infos, URI, alias/couleur, déverrouillage et création du wallet, disponibilité du nœud, suivi de l'état après unlock/création, solde), `ChannelService` (peer, ouverture, liste et fermeture de canaux, facture, paiement) |
+| adaptateurs | `grpc/lnd.Gateway` implémente `NodeInspector` + `WalletGateway` + `ChannelGateway` + `PaymentGateway` ; `filesystem` → `NodeRepository` ; `sse.PaymentNotifier` → `PaymentNotifier` ; `sse.NodeNotifier` → `NodeNotifier` ; `http/lightning` appelle les services |
 
 Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le handler répond **400** pour elles et **500** pour les autres.
 
@@ -116,13 +116,14 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 |-------|---------|-------------|
 | `/`, `/hello` | GET | page d'accueil (`web.HandleHome`, HTML uniquement) |
 | `/node` | GET | page des nœuds (`web.HandleNodePage`, HTML uniquement, liste chargée par `hx-get="/api/v1/lightning/nodes"`) |
-| `/node/panel?id=` | GET | fragment HTML du panneau d'un nœud (`web.HandleNodePanel`, HTML uniquement) ; n'appelle aucun service, les sections se chargent ensuite ; `HX-Trigger: node-selected` ; id invalide → toast d'erreur |
+| `/node/panel?id=` | GET | fragment HTML du panneau d'un nœud (`web.HandleNodePanel`, HTML uniquement) ; une seule lecture d'état (`NodeService.GetAvailability`) ; si le nœud est `usable`, le panneau complet dont les sections se chargent ensuite, sinon un panneau bloqué (voir « Exemple de flux : déverrouillage du wallet ») ; `HX-Trigger: node-selected` ; id invalide → toast d'erreur |
 | `/person` | GET | page des utilisateurs (`web.HandlePersonPage`, HTML uniquement) |
 | `/asset/...` | GET | assets statiques embarqués (JS, CSS, images) ; pas de listing de répertoire |
 | `/api/v1/lightning/nodes` | GET | liste de tous les nœuds avec l'état de leur wallet (`walletState`, libellé `walletLabel`) ; `?selected=` (HTMX) marque la ligne sélectionnée (`aria-current`) |
 | `/api/v1/lightning/nodeInfo?id=` | GET | état d'un nœud |
 | `/api/v1/lightning/uri?id=` | GET | première URI publique du nœud |
 | `/api/v1/lightning/wallet/unlock` | POST | déverrouiller le wallet (`id`, `password` dans le corps uniquement) ; `HX-Trigger: wallet-unlocked` si succès |
+| `/api/v1/lightning/wallet/create` | POST | créer le wallet d'un nœud `non_existing` (`id`, `password`, `confirm` dans le corps uniquement) ; HTMX : `HX-Trigger: wallet-created` et le fragment de la seed (24 mots, affichée une fois) ; JSON : `{"mnemonic":[…]}` ; `Cache-Control: no-store` |
 | `/api/v1/lightning/peer` | POST | connecter un peer (`id`, `uri`) ; HTMX : `HX-Trigger: peer-added` si succès (pas sur erreur, pas hors HTMX) |
 | `/api/v1/lightning/channel` | POST | ouvrir un canal (`id`, `pubKey`, `amount`) ; HTMX : `HX-Trigger: channel-opened` si succès (pas sur erreur, pas hors HTMX) |
 | `/api/v1/lightning/balance` | GET | solde on-chain et canaux (`id`) ; JSON ou HTMX (`balance.gohtml`) ; 400 "The wallet is not unlocked." si le wallet n'est pas prêt |
@@ -132,7 +133,7 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 | `/api/v1/lightning/payment` | POST | payer une facture (`id`, `paymentRequest`), progression via SSE vers l'onglet qui paie (`X-Tab-ID`), ou vers sa session à défaut |
 | `/api/v1/lightning/alias` | PUT | changer alias et couleur (`id`, `alias`, `color`) : un seul appel `peersrpc.Peers/UpdateNodeAnnouncement` ; renvoyer les valeurs actuelles est un succès ; `HX-Trigger: alias-updated` si succès |
 | `/api/v1/users` | GET | liste des utilisateurs (démo) |
-| `/api/v1/stream-event?tab=` | GET | flux SSE de la session (cookie `lp_sid`) et de l'onglet (`tab`) ; événements `init`, `message`, `error` (voir « Notifications SSE ») |
+| `/api/v1/stream-event?tab=` | GET | flux SSE de la session (cookie `lp_sid`) et de l'onglet (`tab`) ; événements `init`, `message`, `error`, `node-state` (voir « Notifications SSE ») |
 | `/api/v1/version` | GET | version (port app) |
 | `/health`, `/ready`, `/metrics` | GET | sondes et métriques Prometheus (port ops `9090` uniquement) |
 
@@ -147,7 +148,7 @@ GET /api/v1/lightning/nodes
       erreur                                → nœud gardé, sans alias ni couleur
   ← walletState (valeur brute) + walletLabel (Unlocked / Starting / Locked / No wallet / Unreachable / Unknown)
 ```
-Limite connue : un nœud sans wallet créé n'a pas de `admin.macaroon`, donc la connexion échoue et le nœud apparaît `Unreachable` ; en pratique le libellé `No wallet` n'est donc pas atteint.
+`lnrpc.State/GetState` et `lnrpc.WalletUnlocker` (unlock, create) sont joignables sans macaroon : la connexion est ouverte avec un `MacaroonPath` vide pour ces services (`grpc/lnd.Gateway.openUnauthenticated`), donc un nœud sans wallet est bien vu `non_existing` (« No wallet »), pas `Unreachable`.
 
 ## Exemple de flux : déverrouillage du wallet
 ```
@@ -163,9 +164,28 @@ POST /api/v1/lightning/wallet/unlock          (id et password dans le corps uniq
   ← succès : HX-Trigger: wallet-unlocked (aussi hors HTMX) + toast de succès
     erreur : toast d'erreur sans HX-Trigger (messages constants, le mot de passe n'apparaît jamais)
 ```
-Côté interface (`lightning/templates/nodes.gohtml` et `web/templates/nodePage.gohtml`), le bouton 🔓 n'apparaît que sur les nœuds `locked` et ouvre une `<dialog>` qui demande le mot de passe.
-La requête part directement vers `/api/v1/lightning/wallet/unlock` (même origine). Quelle que soit la réponse, la dialogue se ferme une fois la requête terminée (`htmx:afterRequest` dans `web/static/js/generic.js`, voir « Dialogues »), pour que le toast ✅ ou ❌ reste visible. En cas de succès, l'événement `wallet-unlocked` (toujours émis) rafraîchit la liste ; tant qu'un nœud est en démarrage (`data-starting`, libellé `Starting`), la liste est rechargée toutes les 3 s jusqu'à passer à `Unlocked`. Le panneau du nœud sélectionné n'est pas rechargé après le déverrouillage : il faut cliquer à nouveau sur la ligne.
-La commande `lncli ... unlock` reste possible en parallèle. La création d'un wallet (`InitWallet`) n'est pas gérée par l'application.
+Côté interface (`lightning/templates/nodes.gohtml` et `web/templates/nodePage.gohtml`), le bouton 🔓 n'apparaît que sur les nœuds `locked` et ouvre une `<dialog>` qui demande le mot de passe ; le bouton 🆕 (nœud `non_existing`) ouvre de la même façon la `<dialog>` de création de wallet.
+La requête part directement vers `/api/v1/lightning/wallet/unlock` (ou `/create`, même origine). Quelle que soit la réponse, la dialogue se ferme une fois la requête terminée (`htmx:afterRequest` dans `web/static/js/generic.js`, voir « Dialogues »), pour que le toast ✅ ou ❌ reste visible.
+
+Création du wallet (`POST /api/v1/lightning/wallet/create`) :
+```
+POST /api/v1/lightning/wallet/create          (id, password, confirm dans le corps uniquement)
+  → http/lightning.HandleCreateWallet         valide l'id ; password et confirm lus avec PostFormValue
+  → application.NodeService.CreateWallet      ValidateNewWalletPassword : vide → 400, < 8 octets → 400, différents → 400
+      → NodeInspector.GetWalletState          erreur → 500, pas de création ; état autre que non_existing → ErrWalletAlreadyExists (400)
+  → port WalletGateway.Create                 ← grpc/lnd.Gateway : lnrpc.WalletUnlocker/GenSeed puis InitWallet (sans passphrase aezeed, sans récupération)
+      "wallet already exists" (InitWallet)       → ErrWalletAlreadyExists (400) ; autre erreur → 500
+      le macaroon admin renvoyé par InitWallet est ignoré (LND l'écrit sur le disque, les sidecars le diffusent)
+  ← succès : seed de 24 mots (`domain.RecoverySeed`, dont `fmt` n'affiche jamais les mots) ; follow comme pour l'unlock
+    HTMX : HX-Trigger: wallet-created + walletSeed.gohtml (dialogue #wallet-seed-dialog, ouvert automatiquement)
+    JSON : {"mnemonic":[…24 mots…]}
+    toutes les réponses : Cache-Control: no-store ; erreurs constantes, ni le mot de passe ni les mots n'apparaissent dans les logs ni dans les erreurs
+```
+La seed n'est affichée qu'une fois, dans la réponse de cette requête : elle n'est ni journalisée, ni publiée sur le bus, ni conservée. Le dialogue ne mémorise pas l'historique htmx (`hx-history="false"`) et est retiré du DOM à sa fermeture (`data-remove-on-close`, `web/static/js/generic.js`). L'utilisateur doit la noter lui-même : il n'y a pas de deuxième saisie pour la vérifier.
+
+En cas de succès (déverrouillage ou création), `application.NodeService` démarre un suivi asynchrone (`follow`, borné à 2 min) : il s'abonne à `lnrpc.State/SubscribeState` et publie un événement SSE `node-state` (audience `all`, donnée = l'id du nœud) à chaque changement d'état, ce qui déclenche `node-state-changed` côté client (pont dans `web/templates/layout.gohtml`) et rafraîchit la liste des nœuds et le panneau bloqué du nœud sélectionné. Une fois l'état `server_active` atteint, le suivi sonde `GetInfo` toutes les secondes jusqu'à succès (le temps que le macaroon atteigne l'api via les sidecars) puis notifie l'initiateur (`message`/✅ "prêt") ; en cas d'échec ou de timeout, l'initiateur reçoit une erreur (❌) et peut rafraîchir manuellement. La commande `lncli ... unlock` reste possible en parallèle, mais un changement d'état déclenché hors de l'application n'est pas suivi (pas d'abonnement permanent) : le bouton Rafraîchir du panneau bloqué couvre ce cas.
+
+Le panneau du nœud sélectionné (`GET /node/panel`) fait une lecture d'état (`application.NodeService.GetAvailability`) avant de choisir son contenu : `usable` affiche le panneau complet habituel, tout autre statut (`locked`, `no_wallet`, `starting`, `unreachable`) affiche un panneau bloqué (`#node-unavailable`) avec le seul appel à action pertinent (déverrouiller, créer le wallet) et un bouton Rafraîchir, sans charger les sections (solde, canaux, info, uri) ni les formulaires.
 
 ## Exemple de flux : fermeture d'un canal
 ```
@@ -239,7 +259,7 @@ Les notifications arrivent par `GET /api/v1/stream-event`, ouvert par l'extensio
 |----------|---------------|--------------|
 | `tab` (`sid` et `tab`) | un onglet d'un navigateur | paiement, si `X-Tab-ID` est un identifiant valide |
 | `session` (`sid`) | tous les onglets d'un navigateur | paiement sans `X-Tab-ID` valide |
-| `all` | tous les clients | aucune route aujourd'hui (tests) |
+| `all` | tous les clients | événement `node-state` (changement d'état d'un nœud après unlock ou création) |
 
 Un onglet n'est jamais reconnu par son seul identifiant : un client reçoit une notification `tab` seulement si son cookie de session correspond aussi. Un client sans identifiant d'onglet ne reçoit que les audiences `session` et `all`.
 
@@ -254,7 +274,8 @@ Le bloc qui ouvre le flux SSE, et la zone `#notifications` qui reçoit ses messa
 - `init` : envoyé à l'ouverture du flux (le flux est enregistré dans le hub avant cet événement).
 - `message` : une mise à jour de paiement, envoyée comme notification HTML (voir « Rendu des notifications »). Niveau : `SUCCEEDED` → succès, `FAILED` → erreur, `INITIATED`, `IN_FLIGHT` et `UNKNOWN` → information.
 - `error` : erreur du flux de paiement, texte `Error: <erreur>`, envoyé comme notification d'erreur (`role="alert"`). Il est envoyé à la même audience que les mises à jour.
-- Les deux événements sont écoutés par le même élément `#notifications` (`sse-swap="message,error"`).
+- `node-state` : changement d'état d'un nœud (suivi de l'unlock ou de la création, voir « Exemple de flux : déverrouillage du wallet »). Audience `all`, donnée = l'id du nœud, texte brut échappé (pas une notification). Il est écouté par `#node-state-signal` (`layout.gohtml`), qui le transforme en événement de page `node-state-changed` (liste des nœuds, panneau bloqué).
+- Les événements `message` et `error` sont écoutés par le même élément `#notifications` (`sse-swap="message,error"`).
 - Un commentaire `: ping` est envoyé toutes les 25 s pour garder la connexion ouverte. Le HTML de chaque notification est ramené sur une seule ligne (retours à la ligne remplacés par des espaces) pour tenir dans une trame SSE.
 
 ### Rendu des notifications
@@ -268,7 +289,7 @@ Le bloc qui ouvre le flux SSE, et la zone `#notifications` qui reçoit ses messa
 ### Dialogues
 - Les actions de la page « Node » ont des dialogues natifs `<dialog>` ouverts avec `showModal()` :
   - `#peer-dialog` (« Connect peer ») : formulaire `POST /api/v1/lightning/peer` (`uri`), et `#channel-dialog` (« New channel ») : `POST /api/v1/lightning/channel` (`pubKey`, `amount` ≥ 20000). Les deux boutons d'ouverture ont `data-open-dialog="<id>"` et sont dans la section « Channels » de `nodePanel.gohtml`. Les formulaires ont `hx-swap="none"`.
-  - `#unlock-dialog` (🔓, `nodePage.gohtml`) suit la même fermeture. `#confirm-dialog` (`layout.gohtml`) n'a pas de formulaire : `generic.js` l'ouvre à la place de `hx-confirm` et n'émet la requête qu'après confirmation.
+  - `#unlock-dialog` (🔓, `nodePage.gohtml`) et `#create-wallet-dialog` (🆕, `nodePage.gohtml`) suivent la même fermeture. `#wallet-seed-dialog` (fragment de la création) s'ouvre seul (`data-auto-open`) et est retiré du DOM à la fermeture. `#confirm-dialog` (`layout.gohtml`) n'a pas de formulaire : `generic.js` l'ouvre à la place de `hx-confirm` et n'émet la requête qu'après confirmation.
 - Un formulaire dans un dialogue ouvert ferme ce dialogue à la fin de sa requête, succès ou échec, pour que le toast ne soit pas caché par le fond modal. Les valeurs saisies sont conservées sur échec.
 - Après un succès, le formulaire est vidé (`hx-on="channel-opened: this.reset()"`, `hx-on="peer-added: this.reset()"`) ; les listes de canaux, le solde et les infos du nœud se rechargent sur `channel-opened` et `peer-added` (`HX-Trigger` côté HTMX uniquement).
 - Fermer un dialogue avec Échap ou « Cancel » ne déclenche aucune requête.
@@ -285,7 +306,7 @@ Un client dont le tampon est plein (16 notifications en attente) ne reçoit pas 
 - Pas de persistance ni de rejeu : une notification n'atteint que les clients connectés au moment de la publication. Pas de `Last-Event-ID`.
 - NATS n'a ni authentification ni TLS (hors périmètre pour l'instant). Tout pod qui atteint `nats:4222` peut lire les notifications, avec leurs identifiants, et publier des notifications que les pages affichent (texte échappé, pas de HTML).
 - Le texte d'erreur d'un paiement est inséré dans la page sans échappement HTML (comportement pré-existant).
-- La goroutine qui suit un paiement tourne sur l'instance qui a reçu la requête : si cette instance s'arrête, les notifications suivantes de ce paiement sont perdues (d'après le code, non testé sur le cluster).
+- La goroutine qui suit un paiement tourne sur l'instance qui a reçu la requête : si cette instance s'arrête, les notifications suivantes de ce paiement sont perdues (d'après le code, non testé sur le cluster). Le suivi d'un unlock ou d'une création de wallet (`follow`) a la même limite, et s'arrête au bout de 2 min.
 - Chaque instance reçoit toutes les notifications et filtre localement : acceptable à cette échelle.
 
 ## Base de données
@@ -303,8 +324,9 @@ dans les logs (`common.LogException`) et reste compatible avec `errors.Is` / `er
 
 ## Limites connues
 
-Le playground tourne sur simnet et n'a pas d'authentification. Risques connus et acceptés pour la route `POST /api/v1/lightning/wallet/unlock` :
+Le playground tourne sur simnet et n'a pas d'authentification. Risques connus et acceptés pour les routes `POST /api/v1/lightning/wallet/unlock` et `POST /api/v1/lightning/wallet/create` :
 - **Pas d'authentification, de protection CSRF ni de limitation de débit.** C'est le cas de toutes les routes qui modifient l'état (`/api/v1/lightning/payment`, `/api/v1/lightning/channel`, ...). Une page web ouverte dans le même navigateur peut donc envoyer des tentatives de mot de passe. Les wallets sont des wallets simnet sans valeur, et le déverrouillage ne déplace aucun fonds.
 - **Mot de passe transmis en HTTP clair** entre le navigateur et l'API. `docker-compose.yml` publie `3000:8080` (port app) sur toutes les interfaces, et l'ingress Kubernetes n'a pas de section `tls:`. Ne pas exposer l'application en dehors de la machine locale.
+- **Seed en HTTP clair** : la réponse de la création contient les 24 mots, en clair, sur le même lien que le mot de passe. Une création sur un nœud accessible par le réseau révèle donc le wallet à qui écoute ce lien.
 - **Mot de passe conservé en mémoire** sous forme de `string` Go, donc non effaçable.
 - **Messages d'erreur LND** : l'API reconnaît certaines réponses par leur texte : au déverrouillage (`invalid passphrase`, `already unlocked`, `wallet not found`) et au changement d'alias/couleur sans modification (`unable to detect any new values to update the node announcement`, traité comme un succès). Elle vise LND v0.21 ; ces textes sont supposés et restent à vérifier sur un nœud réel (contrôles M5 et M6 de la montée de version, voir le README). Une autre version peut les changer.

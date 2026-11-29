@@ -38,6 +38,17 @@ func failUseCase(response http.ResponseWriter, request *http.Request, message st
 	common.Fail(response, request, message, err)
 }
 
+// recipientFromRequest builds the recipient of the asynchronous follow-up notifications (the tab
+// that sent the request, or its whole session without a tab id), as HandleMakePayment does.
+func recipientFromRequest(response http.ResponseWriter, request *http.Request, message string) (domain.Recipient, bool) {
+	recipient, err := domain.NewRecipient(common.SessionID(request.Context()), common.TabID(request))
+	if err != nil {
+		common.Fail(response, request, message, err)
+		return domain.Recipient{}, false
+	}
+	return recipient, true
+}
+
 // HandleUnlockWallet unlocks the wallet of a node. The password is only read from the POST body
 // (never the query string) and never logged.
 func (h *Handler) HandleUnlockWallet(response http.ResponseWriter, request *http.Request) {
@@ -49,8 +60,12 @@ func (h *Handler) HandleUnlockWallet(response http.ResponseWriter, request *http
 	if !ok {
 		return
 	}
+	recipient, ok := recipientFromRequest(response, request, "Unable to reach the LND node.")
+	if !ok {
+		return
+	}
 
-	err := h.nodeService.UnlockWallet(request.Context(), id, []byte(request.PostFormValue("password")))
+	err := h.nodeService.UnlockWallet(request.Context(), recipient, id, []byte(request.PostFormValue("password")))
 	switch {
 	case err == nil:
 		if common.IsHTMX(request) {
@@ -67,6 +82,47 @@ func (h *Handler) HandleUnlockWallet(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "The wallet is not locked.", err)
 	case errors.Is(err, domain.ErrWalletNotCreated):
 		common.FailCheck(response, request, "No wallet on this node, create it first.", err)
+	default:
+		common.Fail(response, request, "Unable to reach the LND node.", err)
+	}
+}
+
+// HandleCreateWallet creates the wallet of a node with no wallet yet and shows the recovery seed
+// once. The password and the confirmation are only read from the POST body (never the query
+// string) and never logged, nor is the seed. The response is never cached.
+func (h *Handler) HandleCreateWallet(response http.ResponseWriter, request *http.Request) {
+	response.Header().Set("Cache-Control", "no-store")
+	if err := request.ParseForm(); err != nil {
+		common.FailCheck(response, request, "Invalid request.", nil)
+		return
+	}
+	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	if !ok {
+		return
+	}
+	recipient, ok := recipientFromRequest(response, request, "Unable to reach the LND node.")
+	if !ok {
+		return
+	}
+
+	seed, err := h.nodeService.CreateWallet(request.Context(), recipient, id,
+		[]byte(request.PostFormValue("password")), []byte(request.PostFormValue("confirm")))
+	switch {
+	case err == nil:
+		if common.IsHTMX(request) {
+			response.Header().Set("HX-Trigger", "wallet-created")
+			common.HTMXResponse(response, templates, "walletSeed.gohtml", walletSeedView{NodeID: id.String(), Words: seed.Words()})
+		} else {
+			common.JSONResponse(response, walletCreatedDTO{Mnemonic: seed.Words()})
+		}
+	case errors.Is(err, domain.ErrWalletPasswordRequired):
+		common.FailCheck(response, request, "Missing password", err)
+	case errors.Is(err, domain.ErrWalletPasswordTooShort):
+		common.FailCheck(response, request, "The password is too short.", err)
+	case errors.Is(err, domain.ErrWalletPasswordMismatch):
+		common.FailCheck(response, request, "The confirmation does not match the password.", err)
+	case errors.Is(err, domain.ErrWalletAlreadyExists):
+		common.FailCheck(response, request, "This node already has a wallet.", err)
 	default:
 		common.Fail(response, request, "Unable to reach the LND node.", err)
 	}

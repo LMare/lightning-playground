@@ -2,6 +2,7 @@ package common
 
 import (
 	"fmt"
+	"html/template"
 	"net/http"
 	"strings"
 	"time"
@@ -48,10 +49,14 @@ func (h *StreamHandler) HandleStreamEvent(response http.ResponseWriter, request 
 	for {
 		select {
 		case n := <-notifications:
-			data, err := RenderNotification(n.Level, n.Data)
-			if err != nil {
-				LogException(err)
-				continue
+			data := template.HTMLEscapeString(n.Data)
+			if n.IsToast() {
+				rendered, err := RenderNotification(n.Level, n.Data)
+				if err != nil {
+					LogException(err)
+					continue
+				}
+				data = rendered
 			}
 			fmt.Fprintf(response, "event: %s\ndata: %s\n\n", singleLine.Replace(n.Event), singleLine.Replace(data))
 		case <-keepAlive.C:

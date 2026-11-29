@@ -72,20 +72,22 @@ func (f *grpcClientFactoryImpl) createGrpcClientConn(dataClient NodeConnection) 
 	certPool.AppendCertsFromPEM(cert)
 	creds := credentials.NewClientTLSFromCert(certPool, "")
 
-	// Load macaroon
-	macaroonBytes, err := os.ReadFile(dataClient.MacaroonPath)
-	if err != nil {
-		err := exception.NewError(fmt.Sprintf("Error reading macaroon: %s", dataClient.MacaroonPath), err)
-		return nil, err
+	opts := []grpc.DialOption{grpc.WithTransportCredentials(creds)}
+
+	// Some LND services (State, WalletUnlocker) answer before the macaroon exists on disk: an
+	// empty path dials without one. A non-empty path that cannot be read still fails.
+	if dataClient.MacaroonPath != "" {
+		macaroonBytes, err := os.ReadFile(dataClient.MacaroonPath)
+		if err != nil {
+			err := exception.NewError(fmt.Sprintf("Error reading macaroon: %s", dataClient.MacaroonPath), err)
+			return nil, err
+		}
+		macaroonHex := fmt.Sprintf("%x", macaroonBytes)
+		opts = append(opts, grpc.WithPerRPCCredentials(newMacaroonCreds(macaroonHex)))
 	}
-	macaroonHex := fmt.Sprintf("%x", macaroonBytes)
 
 	// Créer un dial gRPC sécurisé
-	return grpc.NewClient(
-		dataClient.Address,
-		grpc.WithTransportCredentials(creds),
-		grpc.WithPerRPCCredentials(newMacaroonCreds(macaroonHex)),
-	)
+	return grpc.NewClient(dataClient.Address, opts...)
 }
 
 // constructor for the factory

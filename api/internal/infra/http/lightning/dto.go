@@ -176,6 +176,18 @@ type nodesView struct {
 	Nodes    []nodeSummaryDTO
 }
 
+// walletCreatedDTO is the JSON answer of a successful wallet creation: the 24-word seed, shown
+// once.
+type walletCreatedDTO struct {
+	Mnemonic []string `json:"mnemonic"`
+}
+
+// walletSeedView is the model of the HTMX walletSeed template.
+type walletSeedView struct {
+	NodeID string
+	Words  []string
+}
+
 // nodeInfoView is the model of the HTMX nodeInfo template.
 type nodeInfoView struct {
 	NodeID string

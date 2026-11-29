@@ -27,7 +27,6 @@ TODO :
   - archi hexagonal to complete TI for test cover
   - monitoring (alerts)
   - monitoring (logs)
-  - Wallet creation (`InitWallet`, still done with lncli) to be handled by the api via gRPC `WalletUnlocker` service.
   - Define NetworkPolicies to restrict communication paths (ingress ↔ api ↔ LND ↔ btcd) ?
   - infra as code (Terraform + kubernetes with Kind) ?
   - LLM
@@ -103,7 +102,7 @@ Grafana (Kubernetes) :
 
 
 ### First launch
-To use the lnd fonctionalities, you will need at least 2 lnd nodes with a wallet :
+To use the lnd fonctionalities, you will need at least 2 lnd nodes with a wallet. A node without a wallet is shown as "No wallet" in the node list: click its 🆕 button to create one from the app. The app shows the 24-word seed once, in a dialog: write it down, it is not stored anywhere and cannot be shown again. Alternatively, create the wallet with `lncli` :
 ```bash
 # Docker compose
 docker exec -it lightning-playground-lnd1-1 lncli --network=simnet create
@@ -113,7 +112,6 @@ kubectl exec -it lnd-0 -n lightning-playground -- lncli --network=simnet create
 kubectl exec -it lnd-1 -n lightning-playground -- lncli --network=simnet create
 kubectl exec -it lnd-2 -n lightning-playground -- lncli --network=simnet create
 ```
-The wallet creation is still done with `lncli`. The app only unlocks an existing wallet (see below).
 
 To mine with one of these address do :
 ```bash
@@ -141,7 +139,7 @@ kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 1500
 ```
 
 ### Unlock the wallet
-The wallet can be unlocked from the app: click the 🔓 button of a locked node in the node list and enter the password. The `lncli` procedure below still works.
+The wallet can be unlocked from the app: click the 🔓 button of a locked node in the node list and enter the password. The node list and the node panel then refresh by themselves; a node that is not usable (locked, without wallet, starting, unreachable) shows a panel with the action to take and a Refresh button. The `lncli` procedure below still works, but the app does not notice a change made outside it: use Refresh.
 
 After each up of the lnd containers, the wallet must be unlock
 ```bash
