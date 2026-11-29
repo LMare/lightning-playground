@@ -73,6 +73,18 @@ spec:
               containerPort: 18556
             - name: p2p-port
               containerPort: 18555
+        - name: miner
+          image: LMare/lightning-playground-sidecar-btcd:v0.3.1
+          args: ["mine"]
+          env:
+            - name: MINER_INTERVAL
+              value: "10m"
+            - name: NATS_URL
+              value: "nats://nats.lightning-playground.svc.cluster.local:4222"
+          volumeMounts:
+            - mountPath: /root/.btcd
+              name: btcd-data
+              readOnly: true
 
 
       volumes:

@@ -50,6 +50,20 @@ services:
       - btcd_data:/root/.btcd
       - ./btcd.conf:/root/.btcd/btcd.conf   # To simplify the cmd btcctl
 
+  btcd-miner:
+    image: LMare/lightning-playground-sidecar-btcd:${APP_VERSION}
+    hostname: btcd-miner
+    command: ["mine"]
+    depends_on:
+      - btcd
+      - nats
+    environment:
+      BTCD_RPC_URL: https://btcd:18556
+      NATS_URL: nats://nats:4222
+      MINER_INTERVAL: 10m
+    volumes:
+      - btcd_data:/root/.btcd:ro
+
   lnd-0:
     image: lightninglabs/lnd:${LND_TAG}
     hostname: lnd-0.lnd-headless.lightning-playground.svc.cluster.local
