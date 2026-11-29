@@ -153,13 +153,16 @@ kubectl exec -it lnd-2 -n lightning-playground -- lncli --network=simnet unlock
 ```
 
 ### Generate a new block
-In the simnet network the news blocks must to be mine manually. Run this cmd (every 10 minutes) to keep the lnd node synchronised with the btcd node    
+A miner runs next to btcd (the `miner` container of the `btcd` pod on Kubernetes, the `btcd-miner` service with docker compose). It mines one block every `MINER_INTERVAL` (default `10m`, both environments) and every connected browser gets an info toast ("New block #N mined"). `MINER_INTERVAL=0` disables it. Change the value in the `btcd-miner` service of `docker-compose.yml`, or in the `miner` container of `kubernetes/manifests/btcd/btcd-statefulset.yaml`.
+
+To mine a block sooner, run this cmd:
 ```bash
 # Docker compose
 docker exec -it lightning-playground-btcd-1 btcctl --simnet generate 1
 # Kubernetes
 kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 1
 ```
+A block mined by hand is not announced.
 
 
 ## Stop the app

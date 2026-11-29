@@ -305,6 +305,13 @@ Un client dont le tampon est plein (16 notifications en attente) ne reçoit pas 
 - Au démarrage, si NATS est injoignable, l'API s'arrête avec une erreur (code de sortie non nul). Ensuite, la connexion est rétablie sans limite de tentatives (`MaxReconnects(-1)`) ; les notifications publiées pendant la coupure sont perdues.
 - **`/ready`** (port ops) répond `503` tant que la connexion à NATS n'est pas `CONNECTED`, et `200` sinon. `/health` ne dépend pas de NATS. Conséquence : une panne de NATS retire **toutes** les instances de l'API du trafic (Kubernetes n'envoie plus de requêtes aux pods non prêts, via l'ingress aussi) : les pages et les écrans de nœuds ne répondent plus, pas seulement les notifications. Une coupure plus courte que le délai de sondage (3 échecs à 10 s par défaut) ne retire pas les pods.
 
+### Annonce des blocs minés (`btcd-miner`)
+- Le sidecar `sidecar-btcd` lancé avec l'argument `mine` (conteneur `miner` du pod `btcd` sur Kubernetes, service `btcd-miner` avec compose) mine un bloc sur simnet toutes les `MINER_INTERVAL` (défaut `10m`, dans les deux environnements ; `0` désactive). Il appelle `generate 1` en JSON-RPC sur btcd (HTTPS, certificat `rpc.cert` partagé par le volume de btcd), puis lit la hauteur de ce hash avec `getblockheader`. Le premier bloc arrive après un intervalle complet, pas au démarrage.
+- Après chaque bloc, il publie une notification sur `lp.notify.all` (donc livrée à tous les clients connectés, sur chaque instance de l'API) : `{"audience":{"kind":"all"},"event":"message","data":"New block #<hauteur> mined. The simnet keeps ticking!","level":"info","code":"block-mined"}`. C'est un toast d'information.
+- Ce format JSON est un contrat : le sidecar le reproduit dans son propre code (`sidecar/miner/announce.go`), et le test `api/internal/infra/nats/bus_test.go` vérifie qu'il est décodé en `sse.Notification`. Un changement des tags JSON de `sse.Notification` doit être répercuté dans les deux.
+- Sans `NATS_URL` (`go run`), le bloc est miné sans annonce. Les blocs minés à la main (`btcctl generate`) ne sont pas annoncés.
+- L'API n'a pas de changement pour ce mineur : c'est un second éditeur sur `lp.notify.all`.
+
 ### Limites
 - Pas de persistance ni de rejeu : une notification n'atteint que les clients connectés au moment de la publication. Pas de `Last-Event-ID`.
 - NATS n'a ni authentification ni TLS (hors périmètre pour l'instant). Tout pod qui atteint `nats:4222` peut lire les notifications, avec leurs identifiants, et publier des notifications que les pages affichent (texte échappé, pas de HTML).
