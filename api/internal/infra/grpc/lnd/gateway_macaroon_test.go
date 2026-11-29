@@ -82,6 +82,20 @@ func (s *fakeStore) Delete(_ context.Context, ownerID string) (lnd.NodeCredentia
 	return found, ok, nil
 }
 
+// DeleteStale knows nothing of ownership: the owner is taken to own the node asked for. The tests
+// about former owners use testsupport.FakeMacaroonStore, which does.
+func (s *fakeStore) DeleteStale(_ context.Context, ownerID string, node domain.NodeID) (lnd.NodeCredential, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "deleteStale")
+	found, ok := s.credentials[ownerID]
+	if !ok || found.NodeID == node {
+		return lnd.NodeCredential{}, false, nil
+	}
+	delete(s.credentials, ownerID)
+	return found, true, nil
+}
+
 func (s *fakeStore) of(ownerID string) (lnd.NodeCredential, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

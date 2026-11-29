@@ -3,6 +3,7 @@ package application_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,14 +15,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// calledMethod reports whether a mock.Mock recorded a call to method, whatever its arguments.
-func calledMethod(calls []mock.Call, method string) bool {
-	for _, c := range calls {
-		if c.Method == method {
-			return true
-		}
+// signal returns a channel, and a mock.Call.Run function closing it on the first call. The follow
+// runs in its own goroutine: waiting on the channel avoids reading mock.Calls without its lock.
+func signal() (<-chan struct{}, func(mock.Arguments)) {
+	called := make(chan struct{})
+	var once sync.Once
+	return called, func(mock.Arguments) { once.Do(func() { close(called) }) }
+}
+
+// await fails the test when the signalled call does not happen.
+func await(t *testing.T, called <-chan struct{}, msg string) {
+	t.Helper()
+	select {
+	case <-called:
+	case <-time.After(time.Second):
+		require.FailNow(t, msg)
 	}
-	return false
 }
 
 // newFollowService builds a NodeService with short follow timings, so the goroutine-driven tests
@@ -40,14 +49,6 @@ func followRecipient(t *testing.T) domain.Recipient {
 	return r
 }
 
-// waitForTerminal waits until the follow reaches a terminal notification (Ready or NotReady).
-func waitForTerminal(t *testing.T, notifier *testsupport.MockNodeNotifier) {
-	t.Helper()
-	require.Eventually(t, func() bool {
-		return calledMethod(notifier.Calls, "Ready") || calledMethod(notifier.Calls, "NotReady")
-	}, time.Second, 5*time.Millisecond, "the follow never reached a terminal notification")
-}
-
 // unlockToTriggerFollow unlocks a locked node, which starts the follow on success.
 func unlockToTriggerFollow(t *testing.T, svc *application.NodeService, inspector *testsupport.MockNodeInspector, wallet *testsupport.MockWalletGateway, recipient domain.Recipient) {
 	t.Helper()
@@ -63,22 +64,22 @@ func TestFollow_ProbeRetriesUntilSuccess(t *testing.T) {
 	recipient := followRecipient(t)
 	stream := &testsupport.MockWalletStateStream{}
 	stream.On("Recv").Return(domain.WalletServerActive, nil).Once()
-	stream.On("Close").Return(nil)
+	closed, onClose := signal()
+	stream.On("Close").Run(onClose).Return(nil)
 	wallet.On("SubscribeState", mock.Anything, mock.Anything).Return(stream, nil)
 	notifier.On("StateChanged", domain.NodeID("lnd-0")).Return()
-	notifier.On("Ready", recipient, domain.NodeID("lnd-0")).Return()
+	ready, onReady := signal()
+	notifier.On("Ready", recipient, domain.NodeID("lnd-0")).Run(onReady).Return()
 	inspector.On("GetInfo", mock.Anything, mock.Anything).Return(domain.NodeInfo{}, errors.New("not ready")).Twice()
 	inspector.On("GetInfo", mock.Anything, mock.Anything).Return(domain.NodeInfo{}, nil).Once()
 
 	unlockToTriggerFollow(t, svc, inspector, wallet, recipient)
-	waitForTerminal(t, notifier)
+	await(t, ready, "the follow never told the node is ready")
 
-	notifier.AssertCalled(t, "Ready", recipient, domain.NodeID("lnd-0"))
 	notifier.AssertNotCalled(t, "NotReady", mock.Anything, mock.Anything)
 	inspector.AssertNumberOfCalls(t, "GetInfo", 3)
 	stream.AssertNumberOfCalls(t, "Recv", 1)
-	require.Eventually(t, func() bool { return calledMethod(stream.Calls, "Close") },
-		time.Second, 5*time.Millisecond, "the stream must always be closed")
+	await(t, closed, "the stream must always be closed")
 }
 
 // wallet-unlock-ux case 22: a timeout (the probe never succeeds) gives NotReady, and still closes
@@ -88,19 +89,19 @@ func TestFollow_TimeoutGivesNotReady(t *testing.T) {
 	recipient := followRecipient(t)
 	stream := &testsupport.MockWalletStateStream{}
 	stream.On("Recv").Return(domain.WalletServerActive, nil).Once()
-	stream.On("Close").Return(nil)
+	closed, onClose := signal()
+	stream.On("Close").Run(onClose).Return(nil)
 	wallet.On("SubscribeState", mock.Anything, mock.Anything).Return(stream, nil)
 	notifier.On("StateChanged", domain.NodeID("lnd-0")).Return()
-	notifier.On("NotReady", recipient, domain.NodeID("lnd-0")).Return()
+	notReady, onNotReady := signal()
+	notifier.On("NotReady", recipient, domain.NodeID("lnd-0")).Run(onNotReady).Return()
 	inspector.On("GetInfo", mock.Anything, mock.Anything).Return(domain.NodeInfo{}, errors.New("never ready"))
 
 	unlockToTriggerFollow(t, svc, inspector, wallet, recipient)
-	waitForTerminal(t, notifier)
+	await(t, notReady, "the follow never gave up")
 
-	notifier.AssertCalled(t, "NotReady", recipient, domain.NodeID("lnd-0"))
 	notifier.AssertNotCalled(t, "Ready", mock.Anything, mock.Anything)
-	require.Eventually(t, func() bool { return calledMethod(stream.Calls, "Close") },
-		time.Second, 5*time.Millisecond, "the stream must always be closed")
+	await(t, closed, "the stream must always be closed")
 }
 
 // wallet-unlock-ux case 22: a failing unlock never starts the follow.
