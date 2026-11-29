@@ -91,9 +91,9 @@ api/
 | Couche | Contenu |
 |--------|---------|
 | `domain` | `NodeID` (validé : lettres, chiffres, `_`, `-`), `NodeSummary` (avec `WalletState`), `NodeInfo`, `PeerAddress` (`pubkey@host`), `Channel` (canal ouvert ou en attente : `Point`, `RemotePubKey`, `CapacitySat`, `LocalBalanceSat`, `RemoteBalanceSat`, `Status`, méthode `IsClosable`), `ChannelPoint` (`txid:index`, parsé par `ParseChannelPoint` : txid de 64 hex en minuscules, index `uint32`), `ChannelStatus` (`active`, `inactive`, `pending_open`, `closing`, `force_closing`), `PaymentUpdate`, `WalletState` (`IsReady` : `rpc_active` et `server_active`), `Balance` (`OnChainBalance` confirmé/non confirmé/verrouillé/réserve anchor, `ChannelBalance` local/distant/pending-open/unsettled ; `TotalSat` calculé dans le domaine), erreurs métier (`ErrWalletNotReady`, `ErrInvalidNodeID`, `ErrInvalidPeerAddress`, `ErrInvalidAmount`, `ErrInvalidChannelPoint`, `ErrChannelNotFound`, `ErrChannelNotClosable`, `ErrChannelPeerOffline`, `ErrNoRecoverySeed`, `ErrWalletMustBeRestored`), `BootstrapWallet` (nœud d'amorçage et sa seed configurée), `MiningRewardsMissing` |
-| `port` (sortants) | `NodeRepository`, `NodeInspector` (`GetSummary`, `GetWalletState`, `GetInfo`, `UpdateAppearance`), `WalletGateway` (`Unlock`, `Create`, `Restore`, `SubscribeState`, `GetBalance`), `ChannelGateway` (`AddPeer`, `OpenChannel`, `ListChannels`, `CloseChannel`), `PaymentGateway`, `PaymentProgress`, `PaymentNotifier`, `NodeNotifier` (`StateChanged`, `Ready`, `NotReady`) |
-| `application` | `NodeService` (lister, infos, URI, alias/couleur, déverrouillage, création et restauration du wallet, état du nœud d'amorçage, disponibilité du nœud, suivi de l'état après unlock/création, solde), `ChannelService` (peer, ouverture, liste et fermeture de canaux, facture, paiement) |
-| adaptateurs | `grpc/lnd.Gateway` implémente `NodeInspector` + `WalletGateway` + `ChannelGateway` + `PaymentGateway` ; `filesystem` → `NodeRepository` ; `sse.PaymentNotifier` → `PaymentNotifier` ; `sse.NodeNotifier` → `NodeNotifier` ; `http/lightning` appelle les services |
+| `port` (sortants) | `NodeRepository`, `NodeInspector` (`GetSummary`, `GetWalletState`, `GetInfo`, `UpdateAppearance`), `WalletGateway` (`Unlock`, `Create`, `Restore`, `SubscribeState`, `GetBalance`), `ChannelGateway` (`AddPeer`, `OpenChannel`, `ListChannels`, `CloseChannel`), `PaymentGateway`, `PaymentProgress`, `PaymentNotifier`, `NodeNotifier` (`StateChanged`, `Ready`, `NotReady`), `NodeAccessRevoker` |
+| `application` | `NodeService` (lister, infos, URI, alias/couleur, déverrouillage, création et restauration du wallet, état du nœud d'amorçage, disponibilité du nœud, suivi de l'état après unlock/création, solde), `ChannelService` (peer, ouverture, liste et fermeture de canaux, facture, paiement), `NodeAccessService` (révocation) |
+| adaptateurs | `grpc/lnd.Gateway` implémente `NodeInspector` + `WalletGateway` + `ChannelGateway` + `PaymentGateway` + `NodeAccessRevoker` (`postgres` lui fournit le `MacaroonStore`) ; `filesystem` → `NodeRepository` ; `sse.PaymentNotifier` → `PaymentNotifier` ; `sse.NodeNotifier` → `NodeNotifier` ; `http/lightning` appelle les services |
 
 Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le handler répond **400** pour elles et **500** pour les autres.
 
@@ -107,7 +107,7 @@ Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le han
 
 ## Authentification et autorisation
 
-- Chaîne du routeur app : `WithSession(CSRF(RequireAuth(router)))`. Tout est protégé par défaut ; seuls `/login`, `/setup` et `/asset/` sont publics (`router.addPublic`). Le routeur ops n'a rien de tout cela.
+- Chaîne du routeur app : `WithSession(CSRF(RequireAuth(withActor(router))))`. Tout est protégé par défaut ; seuls `/login`, `/setup` et `/asset/` sont publics (`router.addPublic`). Le routeur ops n'a rien de tout cela.
 - Session : jeton aléatoire de 32 octets dans le cookie `lp_auth` (`HttpOnly`, `SameSite=Lax`, `Path=/`, sans `Max-Age`) ; Postgres ne garde que son SHA-256. `Secure` suit `COOKIE_SECURE` (`auto` : TLS ou `X-Forwarded-Proto: https` ; `true` ; `false`, valeur de compose). Le compte est relu à chaque requête, donc un changement de nœud s'applique tout de suite.
 - Sans session : page → 303 `/login` ; htmx → 401 avec `HX-Redirect: /login` ; API → 401 JSON.
 - CSRF : POST, PUT, PATCH et DELETE refusés (403) si `Origin` ne correspond pas à l'hôte ou si `Sec-Fetch-Site: cross-site`.
@@ -116,7 +116,17 @@ Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le han
 - Connexion, setup et déconnexion changent le cookie `lp_sid`. Les échecs de connexion sont journalisés (identifiant et adresse, jamais le mot de passe). Il n'y a pas de limitation de débit.
 - Flux SSE : `auth.Handler.EndWithSession` relit la session toutes les `SSE_SESSION_CHECK_INTERVAL` (défaut `10s`) et termine le flux dès qu'elle est révoquée ou expirée, ou si elle ne peut pas être vérifiée. La lecture (`AuthService.CheckSession`) interroge le dépôt partagé, donc une révocation faite par l'autre instance est vue, et n'écrit rien : un flux ouvert ne prolonge pas la session.
 - Changement de mot de passe : les sessions sont fermées avant l'écriture du nouveau mot de passe, puis à nouveau après.
-- Les requêtes vers LND utilisent toujours `admin.macaroon` (les macaroons réduits par utilisateur sont prévus ensuite).
+- Les requêtes vers LND de l'admin, et le travail sans acteur (système), utilisent `admin.macaroon` ; celles d'un utilisateur utilisent son macaroon réduit (voir « Macaroons des utilisateurs »).
+
+## Macaroons des utilisateurs
+
+L'api est le seul client de LND : un utilisateur ne voit et ne télécharge jamais de macaroon. Le macaroon réduit protège contre une erreur d'autorisation de l'api (le nœud d'un autre refuse ce macaroon, et les RPC hors permissions sont refusées), pas contre une api compromise.
+
+- Acteur : dans `RequireAuth`, `bootstrap.withActor` met dans le contexte `domain.AdminActor()` ou `domain.UserActor(compte, nœud)`. Un contexte détaché (`context.WithoutCancel`, le suivi) le garde. Les routes publiques n'ont pas d'acteur : elles ne doivent joindre aucun nœud.
+- `grpc/lnd.Gateway.open` : pour un utilisateur, autre nœud ou aucun nœud → `ErrNodeForbidden` sans connexion ; sinon lecture du credential (`MacaroonStore.Reserve`), et s'il n'a pas encore de macaroon, `BakeMacaroon` avec la connexion admin puis enregistrement. La connexion porte ces octets (`NodeConnection.Macaroon`). Un échec du bake donne `ErrWalletNotReady` (400 sur `/balance`, erreur générique ailleurs) ; il n'y a **jamais** de repli sur `admin.macaroon`. `State` et `WalletUnlocker` restent sans macaroon.
+- Permissions (`grpc/lnd/user_macaroon.go`, seule liste à relire) : `read` et `write` sur `info` (`read` seul), `onchain`, `offchain`, `invoices`, `peers`, `address`. Rien sur `macaroon`, `signer` ni `uri`.
+- Stockage : table `node_credentials` (migration `0006`), un credential par compte, avec un `root_key_id` (séquence à partir de 1000, jamais réutilisé). Les 2 instances peuvent faire le bake en même temps, sous le même `root_key_id`. Un credential n'est créé, ou remplacé quand il vise un autre nœud, que tant que le compte possède le nœud (le compte est verrouillé le temps de la requête SQL) : une requête partie avant un changement de nœud ne peut rien recréer. Après le bake, le credential est relu : s'il a disparu entre-temps, la clé racine est de nouveau supprimée.
+- Révocation : après `PUT /api/v1/accounts/node`, `NodeAccessService.Revoke` supprime la ligne puis appelle `DeleteMacaroonID` sur l'ancien nœud. Un nœud injoignable est seulement journalisé (le macaroon n'a jamais quitté l'api). Si la ligne ne peut pas être supprimée, l'erreur est journalisée et l'attribution reste enregistrée.
 
 ## Premier lancement : le nœud d'amorçage
 
@@ -358,7 +368,7 @@ Un client dont le tampon est plein (16 notifications en attente) ne reçoit pas 
 - Chaque instance reçoit toutes les notifications et filtre localement : acceptable à cette échelle.
 
 ## Base de données
-PostgreSQL : `accounts` (un nœud par compte au plus), `sessions`, `setup_state` (ligne unique) et `setup_codes` ; la table de démonstration `users` est supprimée par la migration `0002`. Migrations golang-migrate dans `migrations/`, exécutées au démarrage de l'API. Les tests des adaptateurs ne tournent qu'avec `TEST_POSTGRES_DSN`.
+PostgreSQL : `accounts` (un nœud par compte au plus), `sessions`, `setup_state` (ligne unique), `setup_codes` et `node_credentials` (macaroons des utilisateurs, supprimés avec leur compte) ; la table de démonstration `users` est supprimée par la migration `0002`. Migrations golang-migrate dans `migrations/`, exécutées au démarrage de l'API. Les tests des adaptateurs ne tournent qu'avec `TEST_POSTGRES_DSN`.
 Connexion via `POSTGRES_DSN`. Déployée par Helm (Bitnami) sur Kubernetes (`make deploy-postgres`) et par un service `postgres` dans `docker-compose.yml`.
 
 ## Tests

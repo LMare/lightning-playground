@@ -18,7 +18,9 @@ import (
 type NodeConnection struct {
 	TLSCertPath  string
 	MacaroonPath string
-	Address      string
+	// Macaroon, when set, authenticates the connection instead of the file at MacaroonPath.
+	Macaroon []byte
+	Address  string
 }
 
 // GrpcClientFactory opens gRPC clients to an LND node.
@@ -76,12 +78,15 @@ func (f *grpcClientFactoryImpl) createGrpcClientConn(dataClient NodeConnection) 
 
 	// Some LND services (State, WalletUnlocker) answer before the macaroon exists on disk: an
 	// empty path dials without one. A non-empty path that cannot be read still fails.
-	if dataClient.MacaroonPath != "" {
-		macaroonBytes, err := os.ReadFile(dataClient.MacaroonPath)
+	macaroonBytes := dataClient.Macaroon
+	if len(macaroonBytes) == 0 && dataClient.MacaroonPath != "" {
+		macaroonBytes, err = os.ReadFile(dataClient.MacaroonPath)
 		if err != nil {
 			err := exception.NewError(fmt.Sprintf("Error reading macaroon: %s", dataClient.MacaroonPath), err)
 			return nil, err
 		}
+	}
+	if len(macaroonBytes) > 0 {
 		macaroonHex := fmt.Sprintf("%x", macaroonBytes)
 		opts = append(opts, grpc.WithPerRPCCredentials(newMacaroonCreds(macaroonHex)))
 	}

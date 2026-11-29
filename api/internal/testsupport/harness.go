@@ -92,10 +92,11 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 
 	// wiring with mocks
 	repos := &bootstrap.Repositories{
-		Node:    mockNodeRepo,
-		Account: accountRepo,
-		Session: sessionRepo,
-		Setup:   setupRepo,
+		Node:     mockNodeRepo,
+		Account:  accountRepo,
+		Session:  sessionRepo,
+		Setup:    setupRepo,
+		Macaroon: NewFakeMacaroonStore(accountRepo),
 	}
 
 	factories := &bootstrap.Factories{

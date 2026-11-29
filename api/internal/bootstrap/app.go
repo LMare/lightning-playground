@@ -33,6 +33,8 @@ type Repositories struct {
 	Account accountport.AccountRepository
 	Session accountport.SessionRepository
 	Setup   accountport.SetupRepository
+	// Macaroon keeps the macaroons baked for the users.
+	Macaroon lnd.MacaroonStore
 }
 
 // Factories groups technical factories and tools (e.g. LND gRPC).
@@ -43,11 +45,12 @@ type Factories struct {
 }
 
 type services struct {
-	auth    *accountapp.AuthService
-	setup   *accountapp.SetupService
-	account *accountapp.AccountService
-	node    *lightningapp.NodeService
-	channel *lightningapp.ChannelService
+	auth       *accountapp.AuthService
+	setup      *accountapp.SetupService
+	account    *accountapp.AccountService
+	node       *lightningapp.NodeService
+	channel    *lightningapp.ChannelService
+	nodeAccess *lightningapp.NodeAccessService
 }
 
 // SetupService returns the first-run setup use cases.
@@ -83,10 +86,11 @@ func InitDB(cfg *config.Config) (*sql.DB, error) {
 // InitRepositories builds persistence adapters.
 func InitRepositories(db *sql.DB, conf *config.Config) *Repositories {
 	return &Repositories{
-		Node:    filesystem.NewNodeRepositoryFileSystem(conf),
-		Account: postgres.NewPostgresAccountRepository(db),
-		Session: postgres.NewPostgresSessionRepository(db),
-		Setup:   postgres.NewPostgresSetupRepository(db),
+		Node:     filesystem.NewNodeRepositoryFileSystem(conf),
+		Account:  postgres.NewPostgresAccountRepository(db),
+		Session:  postgres.NewPostgresSessionRepository(db),
+		Setup:    postgres.NewPostgresSetupRepository(db),
+		Macaroon: postgres.NewPostgresMacaroonStore(db),
 	}
 }
 
@@ -114,15 +118,16 @@ func InitBus(cfg *config.Config, hub *sse.Hub) (sse.Bus, []common.ReadinessCheck
 
 // InitServices wires the application layer and LND services; notifications go out on bus.
 func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Config) *services {
-	lnd := lnd.NewGateway(f.GrpcClientFactory, lnd.NewConfigConnectionResolver(conf))
+	lnd := lnd.NewGateway(f.GrpcClientFactory, lnd.NewConfigConnectionResolver(conf), lnd.WithMacaroonStore(r.Macaroon))
 	node := lightningapp.NewNodeService(r.Node, lnd, lnd, sse.NewNodeNotifier(bus),
 		lightningapp.WithBootstrapWallet(bootstrapWallet(conf)))
 	return &services{
-		auth:    accountapp.NewAuthService(r.Account, r.Session, f.PasswordHasher, f.Clock),
-		setup:   accountapp.NewSetupService(r.Account, r.Setup, r.Session, f.PasswordHasher, f.Clock),
-		account: accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node),
-		node:    node,
-		channel: lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus)),
+		auth:       accountapp.NewAuthService(r.Account, r.Session, f.PasswordHasher, f.Clock),
+		setup:      accountapp.NewSetupService(r.Account, r.Setup, r.Session, f.PasswordHasher, f.Clock),
+		account:    accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node),
+		node:       node,
+		channel:    lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus)),
+		nodeAccess: lightningapp.NewNodeAccessService(lnd),
 	}
 }
 
@@ -145,7 +150,7 @@ func bootstrapWallet(conf *config.Config) lightningdomain.BootstrapWallet {
 func InitHandlers(s *services, hub *sse.Hub, conf *config.Config, readinessChecks ...common.ReadinessCheck) *handlers {
 	pages := web.NewHandler(s.node)
 	return &handlers{
-		auth: authhttp.NewHandler(s.auth, s.setup, s.account, pages, authhttp.Config{
+		auth: authhttp.NewHandler(s.auth, s.setup, s.account, s.nodeAccess, pages, authhttp.Config{
 			CookieSecure:         conf.CookieSecure,
 			BootstrapNode:        conf.BootstrapNode,
 			SessionCheckInterval: conf.StreamSessionCheckInterval,

@@ -3,6 +3,7 @@
 package authhttp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -20,6 +21,12 @@ type Pages interface {
 	RenderSetup(w http.ResponseWriter, status int, message string)
 }
 
+// NodeAccess withdraws the access an account was given to its node. It belongs to the lightning
+// context: these handlers compose it with the account use cases.
+type NodeAccess interface {
+	Revoke(ctx context.Context, ownerID string) error
+}
+
 // Config is what the handlers take from the application configuration.
 type Config struct {
 	CookieSecure  string // "auto", "true" or "false"
@@ -34,6 +41,7 @@ type Handler struct {
 	auth     *application.AuthService
 	setup    *application.SetupService
 	accounts *application.AccountService
+	access   NodeAccess
 	pages    Pages
 	cookies  cookiePolicy
 	// bootstrapNode is the node given to the admin by the setup.
@@ -42,7 +50,7 @@ type Handler struct {
 }
 
 // NewHandler builds the authentication handlers.
-func NewHandler(auth *application.AuthService, setup *application.SetupService, accounts *application.AccountService, pages Pages, conf Config) *Handler {
+func NewHandler(auth *application.AuthService, setup *application.SetupService, accounts *application.AccountService, access NodeAccess, pages Pages, conf Config) *Handler {
 	if conf.SessionCheckInterval <= 0 {
 		conf.SessionCheckInterval = defaultSessionCheckInterval
 	}
@@ -50,6 +58,7 @@ func NewHandler(auth *application.AuthService, setup *application.SetupService, 
 		auth:                 auth,
 		setup:                setup,
 		accounts:             accounts,
+		access:               access,
 		pages:                pages,
 		cookies:              cookiePolicy{secureMode: conf.CookieSecure},
 		bootstrapNode:        conf.BootstrapNode,
@@ -252,13 +261,21 @@ func (h *Handler) HandleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	accountsChanged(w, r, "User created.")
 }
 
-// HandleAssignNode gives a node to an account, or takes it away with an empty node id.
+// HandleAssignNode gives a node to an account, or takes it away with an empty node id, then revokes
+// what the account was using on its former node.
 func (h *Handler) HandleAssignNode(w http.ResponseWriter, r *http.Request) {
 	principal, _ := common.PrincipalFrom(r.Context())
-	err := h.accounts.AssignNode(r.Context(), principal, r.PostFormValue("accountId"), r.PostFormValue("nodeId"))
+	accountID := r.PostFormValue("accountId")
+	err := h.accounts.AssignNode(r.Context(), principal, accountID, r.PostFormValue("nodeId"))
 	if err != nil {
 		failAction(w, r, "Unable to assign the node.", err)
 		return
+	}
+	// the assignment is saved, and the account is refused its former node from now on: a failed
+	// revocation is logged, and does not turn the answer into a failure
+	if err := h.access.Revoke(r.Context(), accountID); err != nil {
+		log.Printf("[ERROR] node of account %q changed, but its former access is not revoked", accountID)
+		common.LogException(err)
 	}
 	accountsChanged(w, r, "Node assignment saved.")
 }

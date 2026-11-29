@@ -67,9 +67,10 @@ type Routers struct {
 func InitRouters(handlers *handlers) Routers {
 	m := newMetrics()
 	app := initAppRouter(handlers, m)
-	// every app route gets a browser session id, refuses cross-site writes, and needs a signed-in
-	// account unless it is public; the ops ones do none of this
-	protected := common.WithSession(authhttp.CSRF(handlers.auth.RequireAuth(app.isPublic, app)))
+	// every app route gets a browser session id, refuses cross-site writes, needs a signed-in
+	// account unless it is public, and drives the nodes on behalf of that account; the ops ones do
+	// none of this
+	protected := common.WithSession(authhttp.CSRF(handlers.auth.RequireAuth(app.isPublic, withActor(app))))
 	return Routers{App: protected, Ops: initOpsRouter(handlers, m)}
 }
 

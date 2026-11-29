@@ -3,6 +3,8 @@ package testsupport
 import (
 	"context"
 	"io"
+	"slices"
+	"sync"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
 	peersrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/peersrpc"
@@ -52,6 +54,18 @@ func (m *MockLightningClient) OpenChannelSync(ctx context.Context, in *lnrpc.Ope
 func (m *MockLightningClient) AddInvoice(ctx context.Context, in *lnrpc.Invoice, _ ...grpc.CallOption) (*lnrpc.AddInvoiceResponse, error) {
 	args := m.Called(ctx, in)
 	resp, _ := args.Get(0).(*lnrpc.AddInvoiceResponse)
+	return resp, args.Error(1)
+}
+
+func (m *MockLightningClient) BakeMacaroon(ctx context.Context, in *lnrpc.BakeMacaroonRequest, _ ...grpc.CallOption) (*lnrpc.BakeMacaroonResponse, error) {
+	args := m.Called(ctx, in)
+	resp, _ := args.Get(0).(*lnrpc.BakeMacaroonResponse)
+	return resp, args.Error(1)
+}
+
+func (m *MockLightningClient) DeleteMacaroonID(ctx context.Context, in *lnrpc.DeleteMacaroonIDRequest, _ ...grpc.CallOption) (*lnrpc.DeleteMacaroonIDResponse, error) {
+	args := m.Called(ctx, in)
+	resp, _ := args.Get(0).(*lnrpc.DeleteMacaroonIDResponse)
 	return resp, args.Error(1)
 }
 
@@ -214,10 +228,20 @@ type GrpcClientFactoryMock struct {
 	WalletUnlocker *MockWalletUnlockerClient
 	// Peers is the Peers service mock.
 	Peers *MockPeersClient
-	// Connections records the connection info requested by the gateway.
+	// Connections records the connection info requested by the gateway. Read it through Opened
+	// while goroutines may be opening connections.
 	Connections []lnd.NodeConnection
 	// Err makes NewClient fail when set.
 	Err error
+
+	mu sync.Mutex // guards Connections
+}
+
+// Opened returns a copy of Connections, safe while goroutines are opening more.
+func (f *GrpcClientFactoryMock) Opened() []lnd.NodeConnection {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.Connections)
 }
 
 func NewGrpcClientFactoryMock() *GrpcClientFactoryMock {
@@ -225,7 +249,9 @@ func NewGrpcClientFactoryMock() *GrpcClientFactoryMock {
 }
 
 func (f *GrpcClientFactoryMock) NewClient(conn lnd.NodeConnection) (lnd.GrpcClient, error) {
+	f.mu.Lock()
 	f.Connections = append(f.Connections, conn)
+	f.mu.Unlock()
 	if f.Err != nil {
 		return nil, f.Err
 	}
