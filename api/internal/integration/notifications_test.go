@@ -114,6 +114,9 @@ func TestNotification_HTMXSuccessIsAppendedToTheStack(t *testing.T) {
 
 	n := assertToast(t, rr, "success")
 	assert.Contains(t, textOf(n), "Peer successfully added.")
+	// ui-polish (I12), case 9: a code is only for the async payment notifications, not for a
+	// synchronous HTMX toast.
+	assert.Empty(t, valueOf(n, "data-code"))
 }
 
 // refonte-ihm case 2
@@ -143,7 +146,9 @@ func TestNotification_HTMXInvalidIDIsAnErrorOnEveryRoute(t *testing.T) {
 
 			rr := doHTMX(h, r.method, r.path, r.form)
 
-			assertToast(t, rr, "error")
+			n := assertToast(t, rr, "error")
+			// ui-polish (I12), case 9
+			assert.Empty(t, valueOf(n, "data-code"))
 		})
 	}
 }

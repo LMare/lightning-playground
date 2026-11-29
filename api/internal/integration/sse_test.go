@@ -288,7 +288,8 @@ func TestSSE_PaymentWithoutSessionIsNotBroadcast(t *testing.T) {
 }
 
 // nats-sse case 7: the stream error is sent on the "error" event to the same audience, and a
-// multi-line message stays in one frame.
+// multi-line raw error still fits the generic message in one frame (ui-polish/I11: the raw text
+// itself is never shown, only logged).
 func TestSSE_PaymentStreamError(t *testing.T) {
 	newStream := func() *failingPaymentStream {
 		return &failingPaymentStream{
@@ -310,7 +311,8 @@ func TestSSE_PaymentStreamError(t *testing.T) {
 
 		origin.expect(t, "message", "4242", "IN_FLIGHT")
 		failure := origin.nextNotification(t, "error", "error")
-		assert.Contains(t, textOf(failure), "boom bang")
+		assert.Contains(t, textOf(failure), "The payment failed.")
+		assert.Equal(t, "payment-failed", valueOf(failure, "data-code"))
 		assertSilent(t, origin, otherTab, otherBrowser)
 	})
 
@@ -328,7 +330,8 @@ func TestSSE_PaymentStreamError(t *testing.T) {
 		for _, c := range []*sseClient{first, second} {
 			c.expect(t, "message", "4242", "IN_FLIGHT")
 			failure := c.nextNotification(t, "error", "error")
-			assert.Contains(t, textOf(failure), "boom bang")
+			assert.Contains(t, textOf(failure), "The payment failed.")
+			assert.Equal(t, "payment-failed", valueOf(failure, "data-code"))
 		}
 		assertSilent(t, first, second, otherBrowser)
 	})

@@ -14,6 +14,8 @@ import (
 	"github.com/Lmare/lightning-playground/api/internal/testsupport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/net/html"
 )
 
 // doWithHeaders sends a bodyless request with the given headers.
@@ -180,6 +182,29 @@ func TestPages_LayoutContent(t *testing.T) {
 	assert.Regexp(t, `<script[^>]*src="[^"]*htmx\.org@[^"/]+/dist/ext/sse\.js"`, body, "sse extension must be pinned")
 	assert.Contains(t, body, `src="/asset/js/generic.js"`)
 	assert.Contains(t, body, `href="/asset/css/generic.css"`)
+}
+
+// ui-polish (I3), acceptance case 3: the layout carries the client-side notification templates
+// (cloned by generic.js to show a toast with no round trip, e.g. after a clipboard copy), once
+// each, only on a full render.
+func TestPages_NotificationTemplates(t *testing.T) {
+	h := testsupport.NewTestHarness()
+
+	full := doPlain(h, http.MethodGet, "/node", nil)
+	doc, err := html.Parse(strings.NewReader(full.Body.String()))
+	require.NoError(t, err)
+
+	for _, level := range []string{"info", "error"} {
+		tpl := one(t, doc, withID("notification-template-"+level), "template "+level)
+		require.Equal(t, "template", tpl.Data)
+		notification := one(t, tpl, withAttribute("data-notification"), "notification inside the "+level+" template")
+		assert.Equal(t, level, valueOf(notification, "data-level"))
+		one(t, notification, withAttribute("data-notification-message"), "message hook inside the "+level+" template")
+	}
+
+	frag := doHTMX(h, http.MethodGet, "/node", nil).Body.String()
+	assert.NotContains(t, frag, `id="notification-template-info"`)
+	assert.NotContains(t, frag, `id="notification-template-error"`)
 }
 
 var hxLinkRe = regexp.MustCompile(`\bhx-(get|post|put|delete)="([^"]+)"`)
