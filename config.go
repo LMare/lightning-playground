@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -23,7 +24,15 @@ type Config struct {
 	NATSURL         string // empty: no NATS, notifications stay in the process
 	CookieSecure    string // Secure flag of the session cookie: "auto" (follows the request), "true" or "false"
 	BootstrapNode   string // node given to the admin by the first-run setup
+	// BootstrapWalletSeed is the 24-word seed the wallet of the bootstrap node is restored from,
+	// words separated by whitespace; the mining address belongs to it. Empty: no seed. Simnet only.
+	BootstrapWalletSeed string
+	// StreamSessionCheckInterval is how often an open event stream checks its session again.
+	StreamSessionCheckInterval time.Duration
 }
+
+// defaultStreamSessionCheckInterval applies when SSE_SESSION_CHECK_INTERVAL is unset or invalid.
+const defaultStreamSessionCheckInterval = 10 * time.Second
 
 var (
 	cfg  *Config
@@ -50,6 +59,9 @@ func Load() *Config {
 			NATSURL:         getEnv("NATS_URL", ""),
 			CookieSecure:    getEnv("COOKIE_SECURE", "auto"),
 			BootstrapNode:   getEnv("BOOTSTRAP_NODE", "lnd-0"),
+
+			BootstrapWalletSeed:        getEnv("BOOTSTRAP_WALLET_SEED", ""),
+			StreamSessionCheckInterval: getDurationEnv("SSE_SESSION_CHECK_INTERVAL", defaultStreamSessionCheckInterval),
 		}
 	})
 
@@ -61,6 +73,20 @@ func getEnv(key, defaultVal string) string {
 		return value
 	}
 	return defaultVal
+}
+
+// getDurationEnv reads a positive duration ("10s"); anything else gives the default.
+func getDurationEnv(key string, defaultVal time.Duration) time.Duration {
+	raw := getEnv(key, "")
+	if raw == "" {
+		return defaultVal
+	}
+	value, err := time.ParseDuration(raw)
+	if err != nil || value <= 0 {
+		log.Printf("invalid %s %q, using %s", key, raw, defaultVal)
+		return defaultVal
+	}
+	return value
 }
 
 // Return the projectDir

@@ -113,6 +113,20 @@ func (s *AuthService) Authenticate(ctx context.Context, token string) (domain.Pr
 	return domain.PrincipalOf(account), nil
 }
 
+// CheckSession tells whether the session of the token is still valid, without counting as activity:
+// it writes nothing, so that watching a session never keeps it alive. It returns
+// domain.ErrSessionInvalid for an unknown or expired session.
+func (s *AuthService) CheckSession(ctx context.Context, token string) error {
+	session, err := s.sessions.Find(ctx, hashSecret(token))
+	if err != nil {
+		return err
+	}
+	if !session.IsValid(s.clock.Now()) {
+		return domain.ErrSessionInvalid
+	}
+	return nil
+}
+
 // Logout ends the session of the token.
 func (s *AuthService) Logout(ctx context.Context, token string) error {
 	return s.sessions.Delete(ctx, hashSecret(token))
@@ -135,9 +149,14 @@ func (s *AuthService) ChangePassword(ctx context.Context, accountID, current, pa
 	if err != nil {
 		return "", err
 	}
+	// the sessions go first: when they cannot be ended, the password does not change
+	if err := s.sessions.DeleteForAccount(ctx, accountID); err != nil {
+		return "", err
+	}
 	if err := s.accounts.UpdatePasswordHash(ctx, accountID, hash); err != nil {
 		return "", err
 	}
+	// again: someone may have signed in with the old password in between
 	if err := s.sessions.DeleteForAccount(ctx, accountID); err != nil {
 		return "", err
 	}

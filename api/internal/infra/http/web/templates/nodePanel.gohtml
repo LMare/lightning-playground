@@ -160,6 +160,9 @@
 	{{if eq .Availability "locked"}}
 	<p class="text-sm text-gray-700 mb-2">This node's wallet is locked. Unlock it to see its details.</p>
 	<button type="button" class="border border-gray-300 p-1 rounded text-sm" data-unlock-id="{{.ID}}" onclick="openUnlockDialog(this.dataset.unlockId)">🔓 Unlock wallet</button>
+	{{else if and (eq .Availability "no_wallet") .RestoreOnly}}
+	<p class="text-sm text-gray-700 mb-2">This node has no wallet yet. It receives the mining rewards: its wallet is restored from the configured recovery seed.</p>
+	<a href="/setup/node" hx-get="/setup/node" hx-target="#result" hx-push-url="true" class="underline">Set up the wallet of this node</a>
 	{{else if eq .Availability "no_wallet"}}
 	<p class="text-sm text-gray-700 mb-2">This node has no wallet yet. Create one to start using it.</p>
 	<button type="button" class="border border-gray-300 p-1 rounded text-sm" data-create-wallet-id="{{.ID}}" onclick="openCreateWalletDialog(this.dataset.createWalletId)">🆕 Create wallet</button>

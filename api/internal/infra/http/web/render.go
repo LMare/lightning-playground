@@ -1,6 +1,6 @@
 // Package web holds every navigable page (home, node, account, users, setup, login), the HTML
 // shells (layout and menu, public pages) and the static assets. Its pages only compose the UI;
-// the node panel alone reads the state of its node.
+// the node panel and the page of the bootstrap node alone read the state of their node.
 package web
 
 import (
@@ -17,7 +17,9 @@ import (
 //go:embed templates/*.gohtml
 var templatesFS embed.FS
 
-var templates = template.Must(template.ParseFS(templatesFS, "templates/*.gohtml"))
+var templates = template.Must(template.New("").
+	Funcs(template.FuncMap{"satAttr": common.SatAttr}).
+	ParseFS(templatesFS, "templates/*.gohtml"))
 
 // ActivePage identifies the menu entry to highlight; menu.gohtml compares on these values.
 type ActivePage string

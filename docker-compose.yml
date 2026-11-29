@@ -9,10 +9,12 @@ services:
     depends_on:
       - postgres
       - nats
+    restart: on-failure   # the api exits when Postgres is not ready yet (first launch)
     environment:
       POSTGRES_DSN: postgres://appuser:apppassword@postgres:5432/appdb?sslmode=disable
       NATS_URL: nats://nats:4222
       COOKIE_SECURE: "false"   # served over plain HTTP
+      BOOTSTRAP_WALLET_SEED: ${BOOTSTRAP_WALLET_SEED}   # simnet only, public (see .env)
     volumes:
       - lnd-0_data:/app/node-storage/lnd-0
       - lnd-1_data:/app/node-storage/lnd-1
@@ -44,9 +46,9 @@ services:
       - --listen=0.0.0.0:18555          # reseau P2P
       - --debuglevel=debug
       - --txindex
-      # address récompense de minage pour la génération de bloc auto en simnet
-      #       lncli --network=simnet newaddress np2wkh
-      - --miningaddr=rneZnvYmrLg9V6seGghNXmdfzatNsHgb54
+      # address récompense de minage pour la génération de bloc auto en simnet :
+      # première adresse np2wkh de BOOTSTRAP_WALLET_SEED (.env), à changer ensemble
+      - --miningaddr=ris1zgtkM94eDYZAgBgaM5djJcdd72xPSr
     volumes:
       - btcd_data:/root/.btcd
       - ./btcd.conf:/root/.btcd/btcd.conf   # To simplify the cmd btcctl
@@ -62,6 +64,7 @@ services:
       BTCD_RPC_URL: https://btcd:18556
       NATS_URL: nats://nats:4222
       MINER_INTERVAL: 10m
+      MINER_BOOTSTRAP_HEIGHT: "1500"   # at start, mine up to this height (activates taproot)
     volumes:
       - btcd_data:/root/.btcd:ro
 

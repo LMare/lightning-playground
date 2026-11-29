@@ -3,9 +3,12 @@ package lnd
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"unicode"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
 	peersrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/peersrpc"
@@ -206,6 +209,47 @@ func (g *Gateway) Create(ctx context.Context, id domain.NodeID, password []byte)
 		return domain.RecoverySeed{}, toInitWalletError(id, err)
 	}
 	return seed, nil
+}
+
+// Restore initialises the wallet from the given seed, with no aezeed passphrase, and asks LND to
+// scan the chain for its past funds. As in Create, the admin macaroon of the response is
+// discarded. Words and password never go into an error or a log.
+func (g *Gateway) Restore(ctx context.Context, id domain.NodeID, password []byte, seed domain.RecoverySeed, recoveryWindow int32) error {
+	client, err := g.openUnauthenticated(id)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+
+	words := seed.Words()
+	_, err = client.GetWalletUnlockerClient().InitWallet(ctx, &lnrpc.InitWalletRequest{
+		WalletPassword:     password,
+		CipherSeedMnemonic: words,
+		RecoveryWindow:     recoveryWindow,
+		StatelessInit:      false,
+	})
+	if err == nil {
+		return nil
+	}
+	// recognised before withholding: "wallet" and "exist" can be words of a seed
+	if mapped := toInitWalletError(id, err); errors.Is(mapped, domain.ErrWalletAlreadyExists) {
+		return mapped
+	}
+	return toInitWalletError(id, withoutSeedWords(err, words))
+}
+
+// withoutSeedWords replaces an LND error quoting a word of the seed, which LND does for a word it
+// does not know.
+func withoutSeedWords(err error, words []string) error {
+	quoted := strings.FieldsFunc(status.Convert(err).Message(), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	for _, token := range quoted {
+		if slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, token) }) {
+			return status.Error(status.Code(err), "LND error withheld: it may quote the recovery seed")
+		}
+	}
+	return err
 }
 
 // toInitWalletError maps the LND error text to the domain sentinel.

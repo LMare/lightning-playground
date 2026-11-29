@@ -9,6 +9,7 @@ var (
 	ErrUsernameTaken       = errors.New("username already taken")
 	ErrNodeAlreadyAssigned = errors.New("node already assigned")
 	ErrUnknownNode         = errors.New("unknown node")
+	ErrAdminNodeFixed      = errors.New("the node of the admin cannot be changed")
 	ErrInvalidUsername     = errors.New("invalid username")
 	ErrPasswordTooShort    = errors.New("password too short")
 	ErrPasswordTooLong     = errors.New("password too long")

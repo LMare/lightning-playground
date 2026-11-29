@@ -155,6 +155,14 @@ func (h *Handler) HandleCreateWallet(response http.ResponseWriter, request *http
 		} else {
 			common.JSONResponse(response, walletCreatedDTO{Mnemonic: seed.Words()})
 		}
+	default:
+		failNewWallet(response, request, err)
+	}
+}
+
+// failNewWallet answers a refused creation or restore of a wallet.
+func failNewWallet(response http.ResponseWriter, request *http.Request, err error) {
+	switch {
 	case errors.Is(err, domain.ErrWalletPasswordRequired):
 		common.FailCheck(response, request, "Missing password", err)
 	case errors.Is(err, domain.ErrWalletPasswordTooShort):
@@ -163,8 +171,40 @@ func (h *Handler) HandleCreateWallet(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "The confirmation does not match the password.", err)
 	case errors.Is(err, domain.ErrWalletAlreadyExists):
 		common.FailCheck(response, request, "This node already has a wallet.", err)
+	case errors.Is(err, domain.ErrWalletMustBeRestored):
+		common.FailCheck(response, request, "The wallet of this node is restored from the configured seed, on the \"Your node\" setup page.", err)
+	case errors.Is(err, domain.ErrNoRecoverySeed):
+		common.FailCheck(response, request, "No usable recovery seed is configured (BOOTSTRAP_WALLET_SEED).", err)
 	default:
 		common.Fail(response, request, "Unable to reach the LND node.", err)
+	}
+}
+
+// HandleRestoreBootstrapWallet restores the wallet of the bootstrap node from the configured seed,
+// whatever node the request names. The route is reserved to the admin. The password and the
+// confirmation are only read from the POST body and never logged; the seed is never sent back.
+func (h *Handler) HandleRestoreBootstrapWallet(response http.ResponseWriter, request *http.Request) {
+	response.Header().Set("Cache-Control", "no-store")
+	if err := request.ParseForm(); err != nil {
+		common.FailCheck(response, request, "Invalid request.", nil)
+		return
+	}
+	recipient, ok := recipientFromRequest(response, request, "Unable to reach the LND node.")
+	if !ok {
+		return
+	}
+
+	err := h.nodeService.RestoreBootstrapWallet(request.Context(), recipient,
+		[]byte(request.PostFormValue("password")), []byte(request.PostFormValue("confirm")))
+	if err != nil {
+		failNewWallet(response, request, err)
+		return
+	}
+	if common.IsHTMX(request) {
+		response.Header().Set("HX-Trigger", "wallet-created")
+		common.HTMXMessageOk(response, "Wallet restored, the node is starting.")
+	} else {
+		common.OkNoContent(response)
 	}
 }
 
@@ -179,7 +219,11 @@ func (h *Handler) HandleListOfNodes(response http.ResponseWriter, request *http.
 	dtos := toNodeSummaryDTOs(nodes)
 	if common.IsHTMX(request) {
 		// "selected" is a UI-only input: the JSON output ignores it
-		common.HTMXResponse(response, templates, "nodes.gohtml", nodesView{Selected: request.URL.Query().Get("selected"), Nodes: dtos})
+		common.HTMXResponse(response, templates, "nodes.gohtml", nodesView{
+			Selected:    request.URL.Query().Get("selected"),
+			RestoreOnly: h.nodeService.RestoresOnly().String(),
+			Nodes:       dtos,
+		})
 	} else {
 		common.JSONResponse(response, dtos)
 	}

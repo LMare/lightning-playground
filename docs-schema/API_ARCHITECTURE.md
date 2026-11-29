@@ -90,9 +90,9 @@ api/
 
 | Couche | Contenu |
 |--------|---------|
-| `domain` | `NodeID` (validé : lettres, chiffres, `_`, `-`), `NodeSummary` (avec `WalletState`), `NodeInfo`, `PeerAddress` (`pubkey@host`), `Channel` (canal ouvert ou en attente : `Point`, `RemotePubKey`, `CapacitySat`, `LocalBalanceSat`, `RemoteBalanceSat`, `Status`, méthode `IsClosable`), `ChannelPoint` (`txid:index`, parsé par `ParseChannelPoint` : txid de 64 hex en minuscules, index `uint32`), `ChannelStatus` (`active`, `inactive`, `pending_open`, `closing`, `force_closing`), `PaymentUpdate`, `WalletState` (`IsReady` : `rpc_active` et `server_active`), `Balance` (`OnChainBalance` confirmé/non confirmé/verrouillé/réserve anchor, `ChannelBalance` local/distant/pending-open/unsettled ; `TotalSat` calculé dans le domaine), erreurs métier (`ErrWalletNotReady`, `ErrInvalidNodeID`, `ErrInvalidPeerAddress`, `ErrInvalidAmount`, `ErrInvalidChannelPoint`, `ErrChannelNotFound`, `ErrChannelNotClosable`, `ErrChannelPeerOffline`) |
-| `port` (sortants) | `NodeRepository`, `NodeInspector` (`GetSummary`, `GetWalletState`, `GetInfo`, `UpdateAppearance`), `WalletGateway` (`Unlock`, `Create`, `SubscribeState`, `GetBalance`), `ChannelGateway` (`AddPeer`, `OpenChannel`, `ListChannels`, `CloseChannel`), `PaymentGateway`, `PaymentProgress`, `PaymentNotifier`, `NodeNotifier` (`StateChanged`, `Ready`, `NotReady`) |
-| `application` | `NodeService` (lister, infos, URI, alias/couleur, déverrouillage et création du wallet, disponibilité du nœud, suivi de l'état après unlock/création, solde), `ChannelService` (peer, ouverture, liste et fermeture de canaux, facture, paiement) |
+| `domain` | `NodeID` (validé : lettres, chiffres, `_`, `-`), `NodeSummary` (avec `WalletState`), `NodeInfo`, `PeerAddress` (`pubkey@host`), `Channel` (canal ouvert ou en attente : `Point`, `RemotePubKey`, `CapacitySat`, `LocalBalanceSat`, `RemoteBalanceSat`, `Status`, méthode `IsClosable`), `ChannelPoint` (`txid:index`, parsé par `ParseChannelPoint` : txid de 64 hex en minuscules, index `uint32`), `ChannelStatus` (`active`, `inactive`, `pending_open`, `closing`, `force_closing`), `PaymentUpdate`, `WalletState` (`IsReady` : `rpc_active` et `server_active`), `Balance` (`OnChainBalance` confirmé/non confirmé/verrouillé/réserve anchor, `ChannelBalance` local/distant/pending-open/unsettled ; `TotalSat` calculé dans le domaine), erreurs métier (`ErrWalletNotReady`, `ErrInvalidNodeID`, `ErrInvalidPeerAddress`, `ErrInvalidAmount`, `ErrInvalidChannelPoint`, `ErrChannelNotFound`, `ErrChannelNotClosable`, `ErrChannelPeerOffline`, `ErrNoRecoverySeed`, `ErrWalletMustBeRestored`), `BootstrapWallet` (nœud d'amorçage et sa seed configurée), `MiningRewardsMissing` |
+| `port` (sortants) | `NodeRepository`, `NodeInspector` (`GetSummary`, `GetWalletState`, `GetInfo`, `UpdateAppearance`), `WalletGateway` (`Unlock`, `Create`, `Restore`, `SubscribeState`, `GetBalance`), `ChannelGateway` (`AddPeer`, `OpenChannel`, `ListChannels`, `CloseChannel`), `PaymentGateway`, `PaymentProgress`, `PaymentNotifier`, `NodeNotifier` (`StateChanged`, `Ready`, `NotReady`) |
+| `application` | `NodeService` (lister, infos, URI, alias/couleur, déverrouillage, création et restauration du wallet, état du nœud d'amorçage, disponibilité du nœud, suivi de l'état après unlock/création, solde), `ChannelService` (peer, ouverture, liste et fermeture de canaux, facture, paiement) |
 | adaptateurs | `grpc/lnd.Gateway` implémente `NodeInspector` + `WalletGateway` + `ChannelGateway` + `PaymentGateway` ; `filesystem` → `NodeRepository` ; `sse.PaymentNotifier` → `PaymentNotifier` ; `sse.NodeNotifier` → `NodeNotifier` ; `http/lightning` appelle les services |
 
 Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le handler répond **400** pour elles et **500** pour les autres.
@@ -103,7 +103,7 @@ Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le han
 |--------|---------|
 | `domain` | `Account` (`Role` `admin`/`user`, `NodeID` brut, `""` = aucun), `Username` (`^[a-z0-9_-]{3,32}$`, en minuscules), `ValidateNewPassword` (8 à 72 octets, jamais tronqué), `Session` (7 jours, 12 h d'inactivité), `SetupCode` (24 h), `Principal`, erreurs métier |
 | `port` | `AccountRepository`, `SessionRepository`, `SetupRepository`, `PasswordHasher`, `Clock`, `NodeCatalog` (satisfait par le repository des nœuds, sans importer `lightning`) |
-| `application` | `SetupService` (code d'installation, création de l'admin), `AuthService` (connexion, session, déconnexion, mot de passe), `AccountService` (admin : lister, créer un utilisateur, attribuer un nœud) |
+| `application` | `SetupService` (code d'installation, création de l'admin), `AuthService` (connexion, session, déconnexion, mot de passe), `AccountService` (admin : lister, créer un utilisateur, attribuer un nœud ; le nœud de l'admin ne change jamais) |
 
 ## Authentification et autorisation
 
@@ -111,11 +111,21 @@ Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le han
 - Session : jeton aléatoire de 32 octets dans le cookie `lp_auth` (`HttpOnly`, `SameSite=Lax`, `Path=/`, sans `Max-Age`) ; Postgres ne garde que son SHA-256. `Secure` suit `COOKIE_SECURE` (`auto` : TLS ou `X-Forwarded-Proto: https` ; `true` ; `false`, valeur de compose). Le compte est relu à chaque requête, donc un changement de nœud s'applique tout de suite.
 - Sans session : page → 303 `/login` ; htmx → 401 avec `HX-Redirect: /login` ; API → 401 JSON.
 - CSRF : POST, PUT, PATCH et DELETE refusés (403) si `Origin` ne correspond pas à l'hôte ou si `Sec-Fetch-Site: cross-site`.
-- Autorisation : `/admin/users`, `/setup/node` et `/api/v1/accounts*` sont réservés à l'admin (403). Les routes d'un nœud passent par `nodeIDFromRequest` (ou `HandleNodePanel`), qui vérifie `Viewer.CanAccess` (403) ; la liste des nœuds ne contient et n'interroge que ceux du `Viewer`.
+- Autorisation : `/admin/users`, `/setup/node`, `/api/v1/setup/node/wallet` et `/api/v1/accounts*` sont réservés à l'admin (403). Les routes d'un nœud passent par `nodeIDFromRequest` (ou `HandleNodePanel`), qui vérifie `Viewer.CanAccess` (403) ; la liste des nœuds ne contient et n'interroge que ceux du `Viewer`.
 - Premier lancement : tant qu'aucun admin n'existe, chaque instance écrit au démarrage son code dans le log (`SETUP REQUIRED: ...`) et tout mène à `/setup` (303, `HX-Redirect`, ou 503 JSON `setup required`). Le code est lu sans tenir compte de la casse, des espaces et des tirets. La création de l'admin est atomique (ligne unique `setup_state`) : une seule instance gagne, l'autre répond 409. L'admin reçoit le nœud `BOOTSTRAP_NODE` (défaut `lnd-0`). Ensuite `/setup` répond 404.
 - Connexion, setup et déconnexion changent le cookie `lp_sid`. Les échecs de connexion sont journalisés (identifiant et adresse, jamais le mot de passe). Il n'y a pas de limitation de débit.
-- Limite : un flux SSE déjà ouvert n'est pas refermé quand sa session est révoquée.
+- Flux SSE : `auth.Handler.EndWithSession` relit la session toutes les `SSE_SESSION_CHECK_INTERVAL` (défaut `10s`) et termine le flux dès qu'elle est révoquée ou expirée, ou si elle ne peut pas être vérifiée. La lecture (`AuthService.CheckSession`) interroge le dépôt partagé, donc une révocation faite par l'autre instance est vue, et n'écrit rien : un flux ouvert ne prolonge pas la session.
+- Changement de mot de passe : les sessions sont fermées avant l'écriture du nouveau mot de passe, puis à nouveau après.
 - Les requêtes vers LND utilisent toujours `admin.macaroon` (les macaroons réduits par utilisateur sont prévus ensuite).
+
+## Premier lancement : le nœud d'amorçage
+
+btcd lit son adresse de minage au démarrage. C'est la première adresse `np2wkh` d'une seed aezeed **publique, réservée à simnet**, fournie à l'api par `BOOTSTRAP_WALLET_SEED` (`.env` et compose ; Secret `api-bootstrap` sur Kubernetes). Les récompenses appartiennent donc au wallet de `BOOTSTRAP_NODE` dès qu'il est restauré depuis cette seed.
+
+- `/setup/node` affiche l'état du nœud : sans wallet, un formulaire de mot de passe (restauration) ; verrouillé, le déverrouillage ; utilisable, le solde on-chain confirmé et le lien vers `/node` (avertissement si le solde est nul au-delà de 100 blocs). La section se recharge sur `node-state-changed`.
+- `NodeService.RestoreBootstrapWallet` : `ValidateNewWalletPassword`, seed utilisable, état `non_existing`, puis `WalletGateway.Restore` (`InitWallet` avec la seed et `recovery_window` 100), puis le suivi, borné ici à 30 min car le nœud n'est utilisable qu'après le parcours de la chaîne (environ 30 s pour 1500 blocs).
+- Tant qu'une seed est configurée, même mal formée, aucun wallet aléatoire n'est créé sur ce nœud : `/api/v1/lightning/wallet/create` le refuse, et la liste et le panneau ne le proposent pas. Une seed mal formée est journalisée au démarrage (sans ses mots) et rien n'est restauré.
+- Sans seed, `/setup/node` propose la création normale et prévient que les récompenses de minage n'arriveront pas sur ce nœud.
 
 ## Routes HTTP
 L'API est le seul serveur web de l'application : il sert les pages, les assets statiques, les fragments HTMX et le JSON. Il n'y a plus de service frontend.
@@ -126,7 +136,7 @@ Règle de préfixe : une route est une « API » si elle expose des données ou 
 ### Ports
 | Port | Variable | Contenu | Exposition |
 |------|----------|---------|------------|
-| app `8080` | `API_PORT` | pages, `/asset/`, `/node/panel`, API sous `/api/v1` (`/api/v1/lightning/*`, `/api/v1/auth/*`, `/api/v1/accounts*`, `/api/v1/stream-event`, `/api/v1/version`) | compose : `3000:8080` ; ingress `app-ingress` (service `api`, port `api`) |
+| app `8080` | `API_PORT` | pages, `/asset/`, `/node/panel`, API sous `/api/v1` (`/api/v1/lightning/*`, `/api/v1/auth/*`, `/api/v1/accounts*`, `/api/v1/setup/node/wallet`, `/api/v1/stream-event`, `/api/v1/version`) | compose : `3000:8080` ; ingress `app-ingress` (service `api`, port `api`) |
 | ops `9090` | `API_OPS_PORT` | `/health`, `/ready`, `/metrics` | interne au cluster uniquement (probes, ServiceMonitor, port `ops`) ; non publié par compose ni par l'ingress. `/ready` dépend de NATS (voir « Notifications SSE ») |
 
 Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'autre, pour que `/ready` ne réponde pas avant que l'app écoute. Les deux routeurs partagent un registre Prometheus ; seul le routeur app compte les requêtes (`http_requests_total`), donc les sondes et les scrapes ne sont pas comptés. Sur le port app, `/health`, `/ready` et `/metrics` renvoient 404.
@@ -139,7 +149,8 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 | `/node/panel?id=` | GET | fragment HTML du panneau d'un nœud (`web.HandleNodePanel`, HTML uniquement) ; une seule lecture d'état (`NodeService.GetAvailability`) ; si le nœud est `usable`, le panneau complet dont les sections se chargent ensuite, sinon un panneau bloqué (voir « Exemple de flux : déverrouillage du wallet ») ; `HX-Trigger-After-Swap: node-selected` (après le swap, pas avant : la liste des nœuds relit `#selected-node` et doit voir le nouveau panneau ; avec `HX-Trigger`, la sélection n'apparaissait qu'au clic suivant) ; id invalide → toast d'erreur, sans en-tête |
 | `/login` | GET, POST | publique ; connexion (`username`, `password` dans le corps) ; succès → 303 `/`, échec → 401 |
 | `/setup` | GET, POST | publique tant qu'aucun admin n'existe, 404 ensuite (`code`, `username`, `password`, `confirm`) ; succès → 303 `/setup/node` |
-| `/setup/node` | GET | admin ; page provisoire indiquant le nœud de l'admin |
+| `/setup/node` | GET | admin ; état du nœud `BOOTSTRAP_NODE` uniquement (voir « Premier lancement : le nœud d'amorçage ») |
+| `/api/v1/setup/node/wallet` | POST | admin ; restaure le wallet de `BOOTSTRAP_NODE` depuis la seed configurée (`password`, `confirm` dans le corps uniquement ; tout `id` est ignoré) ; HTMX : `HX-Trigger: wallet-created` et un toast ; sinon 204 ; la seed n'est jamais renvoyée ; `Cache-Control: no-store` |
 | `/account` | GET | changement de son mot de passe |
 | `/admin/users` | GET | admin ; page des comptes (liste chargée par `hx-get="/api/v1/accounts"`) |
 | `/api/v1/auth/logout` | POST | fin de la session ; htmx : `HX-Redirect: /login`, sinon 303 |
@@ -151,7 +162,7 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 | `/api/v1/lightning/nodeInfo?id=` | GET | état d'un nœud |
 | `/api/v1/lightning/uri?id=` | GET | première URI publique du nœud |
 | `/api/v1/lightning/wallet/unlock` | POST | déverrouiller le wallet (`id`, `password` dans le corps uniquement) ; `HX-Trigger: wallet-unlocked` si succès |
-| `/api/v1/lightning/wallet/create` | POST | créer le wallet d'un nœud `non_existing` (`id`, `password`, `confirm` dans le corps uniquement) ; HTMX : `HX-Trigger: wallet-created` et le fragment de la seed (24 mots, affichée une fois) ; JSON : `{"mnemonic":[…]}` ; `Cache-Control: no-store` |
+| `/api/v1/lightning/wallet/create` | POST | créer le wallet d'un nœud `non_existing` (`id`, `password`, `confirm` dans le corps uniquement) ; HTMX : `HX-Trigger: wallet-created` et le fragment de la seed (24 mots, affichée une fois) ; JSON : `{"mnemonic":[…]}` ; `Cache-Control: no-store` ; refusé (400) sur `BOOTSTRAP_NODE` quand une seed est configurée |
 | `/api/v1/lightning/peer` | POST | connecter un peer (`id`, `uri`) ; HTMX : `HX-Trigger: peer-added` si succès (pas sur erreur, pas hors HTMX) |
 | `/api/v1/lightning/channel` | POST | ouvrir un canal (`id`, `pubKey`, `amount`) ; HTMX : `HX-Trigger: channel-opened` si succès (pas sur erreur, pas hors HTMX) |
 | `/api/v1/lightning/balance` | GET | solde on-chain et canaux (`id`) ; JSON ou HTMX (`balance.gohtml`) ; 400 "The wallet is not unlocked." si le wallet n'est pas prêt |
@@ -212,7 +223,7 @@ La seed n'est affichée qu'une fois, dans la réponse de cette requête : elle n
 
 En cas de succès (déverrouillage ou création), `application.NodeService` démarre un suivi asynchrone (`follow`, borné à 2 min) : il s'abonne à `lnrpc.State/SubscribeState` et publie un événement SSE `node-state` (audience `all`, donnée = l'id du nœud) à chaque changement d'état, ce qui déclenche `node-state-changed` côté client (pont dans `web/templates/layout.gohtml`) et rafraîchit la liste des nœuds et le panneau bloqué du nœud sélectionné. Une fois l'état `server_active` atteint, le suivi sonde `GetInfo` toutes les secondes jusqu'à succès (le temps que le macaroon atteigne l'api via les sidecars) puis notifie l'initiateur (`message`/✅ "prêt") ; en cas d'échec ou de timeout, l'initiateur reçoit une erreur (❌) et peut rafraîchir manuellement. La commande `lncli ... unlock` reste possible en parallèle, mais un changement d'état déclenché hors de l'application n'est pas suivi (pas d'abonnement permanent) : le bouton Rafraîchir du panneau bloqué couvre ce cas.
 
-Le panneau du nœud sélectionné (`GET /node/panel`) fait une lecture d'état (`application.NodeService.GetAvailability`) avant de choisir son contenu : `usable` affiche le panneau complet habituel, tout autre statut (`locked`, `no_wallet`, `starting`, `unreachable`) affiche un panneau bloqué (`#node-unavailable`) avec le seul appel à action pertinent (déverrouiller, créer le wallet) et un bouton Rafraîchir, sans charger les sections (solde, canaux, info, uri) ni les formulaires.
+Le panneau du nœud sélectionné (`GET /node/panel`) fait une lecture d'état (`application.NodeService.GetAvailability`) avant de choisir son contenu : `usable` affiche le panneau complet habituel, tout autre statut (`locked`, `no_wallet`, `starting`, `unreachable`) affiche un panneau bloqué (`#node-unavailable`) avec le seul appel à action pertinent (déverrouiller, créer le wallet, ou, pour le nœud d'amorçage avec une seed, un lien vers `/setup/node`) et un bouton Rafraîchir, sans charger les sections (solde, canaux, info, uri) ni les formulaires.
 
 ## Exemple de flux : fermeture d'un canal
 ```
@@ -336,6 +347,7 @@ Un client dont le tampon est plein (16 notifications en attente) ne reçoit pas 
 - Le sidecar `sidecar-btcd` lancé avec l'argument `mine` (conteneur `miner` du pod `btcd` sur Kubernetes, service `btcd-miner` avec compose) mine un bloc sur simnet toutes les `MINER_INTERVAL` (défaut `10m`, dans les deux environnements ; `0` désactive). Il appelle `generate 1` en JSON-RPC sur btcd (HTTPS, certificat `rpc.cert` partagé par le volume de btcd), puis lit la hauteur de ce hash avec `getblockheader`. Le premier bloc arrive après un intervalle complet, pas au démarrage.
 - Après chaque bloc, il publie une notification sur `lp.notify.all` (donc livrée à tous les clients connectés, sur chaque instance de l'API) : `{"audience":{"kind":"all"},"event":"message","data":"New block #<hauteur> mined. The simnet keeps ticking!","level":"info","code":"block-mined"}`. C'est un toast d'information.
 - Ce format JSON est un contrat : le sidecar le reproduit dans son propre code (`sidecar/miner/announce.go`), et le test `api/internal/infra/nats/bus_test.go` vérifie qu'il est décodé en `sse.Notification`. Un changement des tags JSON de `sse.Notification` doit être répercuté dans les deux.
+- Au démarrage, avec `MINER_BOOTSTRAP_HEIGHT` (`1500` dans les deux environnements ; non défini ou `0` désactive), le mineur attend que btcd réponde puis mine, par lots de 100 (`generate`), les blocs manquants pour atteindre cette hauteur, avant la boucle périodique. Il se base sur la hauteur de la chaîne, donc un redémarrage ne mine pas plus. Ces blocs ne sont pas annoncés. Une erreur est journalisée et la boucle périodique démarre quand même.
 - Sans `NATS_URL` (`go run`), le bloc est miné sans annonce. Les blocs minés à la main (`btcctl generate`) ne sont pas annoncés.
 - L'API n'a pas de changement pour ce mineur : c'est un second éditeur sur `lp.notify.all`.
 

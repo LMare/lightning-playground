@@ -77,13 +77,22 @@ func (s *AccountService) CreateUser(ctx context.Context, actor domain.Principal,
 	})
 }
 
-// AssignNode gives a node to an account; "" takes its node away.
+// AssignNode gives a node to an account; "" takes its node away. The node of the admin, given by
+// the setup, never changes (domain.ErrAdminNodeFixed): it receives the mining rewards and must not
+// become free for a user.
 func (s *AccountService) AssignNode(ctx context.Context, actor domain.Principal, accountID, nodeID string) error {
 	if !actor.IsAdmin() {
 		return domain.ErrForbidden
 	}
 	if accountID == "" {
 		return domain.ErrAccountNotFound
+	}
+	account, err := s.accounts.FindByID(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if account.Role == domain.RoleAdmin {
+		return domain.ErrAdminNodeFixed
 	}
 	if err := s.checkNode(nodeID); err != nil {
 		return err

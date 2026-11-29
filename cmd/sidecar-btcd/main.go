@@ -7,17 +7,19 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	sidecar "github.com/Lmare/lightning-playground/sidecar"
 	"github.com/Lmare/lightning-playground/sidecar/miner"
 )
 
-
-
 const namespace = "lightning-playground"
 const secretBtcd = "btcd-credentials"
 const mountedBtcdVol = "/root/.btcd/"
 const certName = "rpc.cert"
+
+// btcdRetry is how often the miner checks again for a btcd that is not ready.
+const btcdRetry = 2 * time.Second
 
 func main() {
 	// With a "mine" argument, this is a long-running sidecar mining blocks on the simnet. With
@@ -40,9 +42,17 @@ func runMiner() {
 		log.Fatalf("[Sidecar btcd mine] invalid configuration: %v", err)
 	}
 
-	gen, err := miner.NewRPCClient(cfg)
-	if err != nil {
-		log.Fatalf("[Sidecar btcd mine] failed to build the btcd RPC client: %v", err)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	// the miner may start before btcd: wait for its certificate, written by btcd on its first start
+	// with docker compose
+	var node *miner.RPCClient
+	if !miner.WaitFor(ctx, "the btcd certificate", btcdRetry, func(context.Context) (err error) {
+		node, err = miner.NewRPCClient(cfg)
+		return err
+	}) {
+		return
 	}
 
 	var ann miner.Announcer = miner.NoopAnnouncer{}
@@ -54,25 +64,29 @@ func runMiner() {
 		ann = natsAnn
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-
-	log.Printf("[Sidecar btcd mine] starting, interval=%s rpc=%s nats=%t", cfg.Interval, cfg.RPCURL, cfg.NATSURL != "")
-	miner.Run(ctx, cfg.Interval, gen, ann)
+	log.Printf("[Sidecar btcd mine] starting, interval=%s bootstrap=%d rpc=%s nats=%t", cfg.Interval, cfg.BootstrapHeight, cfg.RPCURL, cfg.NATSURL != "")
+	// the bootstrap needs btcd to answer, or it would be skipped until the next restart
+	if cfg.BootstrapHeight > 0 && !miner.WaitFor(ctx, "btcd", btcdRetry, func(ctx context.Context) error {
+		_, err := node.BlockCount(ctx)
+		return err
+	}) {
+		return
+	}
+	miner.Start(ctx, cfg, node, ann)
 	log.Println("[Sidecar btcd mine] stopped")
 }
 
 // Read the btcd cert and share it
 func readBtcdCertAsSecretAndPatch() {
 	fmt.Println("[Sidecar btcd] readBtcdCertAsSecretAndPatch...")
-	callback := &sidecar.Callback {
-	    Context : map[string]interface{} {
-			"namespace" : namespace,
-			"secretName" : secretBtcd,
-			"mountedVolume" : mountedBtcdVol,
-			"filePathInVolume" : certName,
+	callback := &sidecar.Callback{
+		Context: map[string]interface{}{
+			"namespace":        namespace,
+			"secretName":       secretBtcd,
+			"mountedVolume":    mountedBtcdVol,
+			"filePathInVolume": certName,
 		},
-		Chain : []func(*sidecar.Callback) error {
+		Chain: []func(*sidecar.Callback) error{
 			sidecar.ReadFileAsSecret,
 			sidecar.PatchSecret,
 		},

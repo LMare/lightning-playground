@@ -2,12 +2,14 @@ package bootstrap
 
 import (
 	"database/sql"
+	"log"
 	"time"
 
 	config "github.com/Lmare/lightning-playground"
 	accountapp "github.com/Lmare/lightning-playground/api/internal/business/account/application"
 	accountport "github.com/Lmare/lightning-playground/api/internal/business/account/port"
 	lightningapp "github.com/Lmare/lightning-playground/api/internal/business/lightning/application"
+	lightningdomain "github.com/Lmare/lightning-playground/api/internal/business/lightning/domain"
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/port"
 	"github.com/Lmare/lightning-playground/api/internal/infra/crypto"
 	"github.com/Lmare/lightning-playground/api/internal/infra/filesystem"
@@ -113,13 +115,30 @@ func InitBus(cfg *config.Config, hub *sse.Hub) (sse.Bus, []common.ReadinessCheck
 // InitServices wires the application layer and LND services; notifications go out on bus.
 func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Config) *services {
 	lnd := lnd.NewGateway(f.GrpcClientFactory, lnd.NewConfigConnectionResolver(conf))
+	node := lightningapp.NewNodeService(r.Node, lnd, lnd, sse.NewNodeNotifier(bus),
+		lightningapp.WithBootstrapWallet(bootstrapWallet(conf)))
 	return &services{
 		auth:    accountapp.NewAuthService(r.Account, r.Session, f.PasswordHasher, f.Clock),
 		setup:   accountapp.NewSetupService(r.Account, r.Setup, r.Session, f.PasswordHasher, f.Clock),
 		account: accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node),
-		node:    lightningapp.NewNodeService(r.Node, lnd, lnd, sse.NewNodeNotifier(bus)),
+		node:    node,
 		channel: lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus)),
 	}
+}
+
+// bootstrapWallet reads the bootstrap node and its seed from the configuration. A wrong value
+// does not stop the application: it is logged (never the seed), and the setup page of the node
+// tells about it.
+func bootstrapWallet(conf *config.Config) lightningdomain.BootstrapWallet {
+	node, err := lightningdomain.ParseNodeID(conf.BootstrapNode)
+	if err != nil {
+		log.Printf("[ERROR] BOOTSTRAP_NODE %q is not a valid node id", conf.BootstrapNode)
+	}
+	wallet, err := lightningdomain.NewBootstrapWallet(node, conf.BootstrapWalletSeed)
+	if err != nil {
+		log.Printf("[ERROR] BOOTSTRAP_WALLET_SEED is not a seed of 24 words: the wallet of the node %q cannot be restored", node)
+	}
+	return wallet
 }
 
 // InitHandlers builds HTTP adapters; hub holds the SSE clients of the stream route.
@@ -127,8 +146,9 @@ func InitHandlers(s *services, hub *sse.Hub, conf *config.Config, readinessCheck
 	pages := web.NewHandler(s.node)
 	return &handlers{
 		auth: authhttp.NewHandler(s.auth, s.setup, s.account, pages, authhttp.Config{
-			CookieSecure:  conf.CookieSecure,
-			BootstrapNode: conf.BootstrapNode,
+			CookieSecure:         conf.CookieSecure,
+			BootstrapNode:        conf.BootstrapNode,
+			SessionCheckInterval: conf.StreamSessionCheckInterval,
 		}),
 		lightning:   lightninghttp.NewHandler(s.node, s.channel),
 		probe:       common.NewProbeHandler(readinessChecks...),

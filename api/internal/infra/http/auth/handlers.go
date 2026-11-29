@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/Lmare/lightning-playground/api/internal/business/account/application"
 	"github.com/Lmare/lightning-playground/api/internal/business/account/domain"
@@ -23,6 +24,9 @@ type Pages interface {
 type Config struct {
 	CookieSecure  string // "auto", "true" or "false"
 	BootstrapNode string // node given to the admin by the setup
+	// SessionCheckInterval is how often the session of an open stream is checked again; zero or
+	// negative: the default.
+	SessionCheckInterval time.Duration
 }
 
 // Handler serves the account routes and protects the other ones (RequireAuth).
@@ -33,18 +37,23 @@ type Handler struct {
 	pages    Pages
 	cookies  cookiePolicy
 	// bootstrapNode is the node given to the admin by the setup.
-	bootstrapNode string
+	bootstrapNode        string
+	sessionCheckInterval time.Duration
 }
 
 // NewHandler builds the authentication handlers.
 func NewHandler(auth *application.AuthService, setup *application.SetupService, accounts *application.AccountService, pages Pages, conf Config) *Handler {
+	if conf.SessionCheckInterval <= 0 {
+		conf.SessionCheckInterval = defaultSessionCheckInterval
+	}
 	return &Handler{
-		auth:          auth,
-		setup:         setup,
-		accounts:      accounts,
-		pages:         pages,
-		cookies:       cookiePolicy{secureMode: conf.CookieSecure},
-		bootstrapNode: conf.BootstrapNode,
+		auth:                 auth,
+		setup:                setup,
+		accounts:             accounts,
+		pages:                pages,
+		cookies:              cookiePolicy{secureMode: conf.CookieSecure},
+		bootstrapNode:        conf.BootstrapNode,
+		sessionCheckInterval: conf.SessionCheckInterval,
 	}
 }
 
@@ -63,6 +72,7 @@ var errorMessages = []struct {
 	{domain.ErrPasswordMismatch, "The confirmation does not match the password."},
 	{domain.ErrNodeAlreadyAssigned, "This node is already assigned to another account."},
 	{domain.ErrUnknownNode, "Unknown node."},
+	{domain.ErrAdminNodeFixed, "The node of the admin cannot be changed."},
 	{domain.ErrAccountNotFound, "Unknown account."},
 }
 

@@ -173,7 +173,9 @@ func toBalanceDTO(b domain.Balance) balanceDTO {
 // nodesView is the model of the HTMX nodes template: the rows and the node whose panel is open.
 type nodesView struct {
 	Selected string
-	Nodes    []nodeSummaryDTO
+	// RestoreOnly is the node offering no wallet creation, "" for none.
+	RestoreOnly string
+	Nodes       []nodeSummaryDTO
 }
 
 // walletCreatedDTO is the JSON answer of a successful wallet creation: the 24-word seed, shown

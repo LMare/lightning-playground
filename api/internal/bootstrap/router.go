@@ -105,6 +105,8 @@ func initAppRouter(handlers *handlers, m *metrics) *router {
 	router.addAPI("/accounts", http.MethodPost, admin(handlers.auth.HandleCreateAccount))
 	router.addAPI("/accounts/node", http.MethodPut, admin(handlers.auth.HandleAssignNode))
 
+	router.addAPI("/setup/node/wallet", http.MethodPost, admin(handlers.lightning.HandleRestoreBootstrapWallet))
+
 	router.addAPI("/lightning/alias", http.MethodPut, handlers.lightning.HandleUpdateNodeAlias)
 	router.addAPI("/lightning/channel", http.MethodPost, handlers.lightning.HandleOpenChannel)
 	router.addAPI("/lightning/channel/close", http.MethodPost, handlers.lightning.HandleCloseChannel)
@@ -119,7 +121,8 @@ func initAppRouter(handlers *handlers, m *metrics) *router {
 	router.addAPI("/lightning/wallet/unlock", http.MethodPost, handlers.lightning.HandleUnlockWallet)
 	router.addAPI("/lightning/uri", http.MethodGet, handlers.lightning.HandleShowUri)
 
-	router.addAPI("/stream-event", http.MethodGet, handlers.streamEvent.HandleStreamEvent)
+	// the stream stays open: it ends with its session
+	router.addAPI("/stream-event", http.MethodGet, handlers.auth.EndWithSession(handlers.streamEvent.HandleStreamEvent))
 	router.addAPI("/version", http.MethodGet, handlers.version.HandleVersion)
 
 	return router
@@ -156,17 +159,19 @@ func (router *router) addPublicPrefix(prefix string, verbe string, callback func
 	router.prefixes[prefix].public = true
 }
 
-// match finds the route serving the path: the exact one, else the one of its prefix.
+// match finds the route serving the path: the exact one, else the one of its longest prefix. It is
+// the only lookup: what decides whether a request is public is what serves it.
 func (router *router) match(path string) (*route, bool) {
 	if r, ok := router.routes[path]; ok {
 		return r, true
 	}
+	var longest *route
 	for prefix, r := range router.prefixes {
-		if strings.HasPrefix(path, prefix) {
-			return r, true
+		if strings.HasPrefix(path, prefix) && (longest == nil || len(prefix) > len(longest.path)) {
+			longest = r
 		}
 	}
-	return nil, false
+	return longest, longest != nil
 }
 
 // isPublic tells whether the request is served by a public route. An unknown path is not.
@@ -207,26 +212,20 @@ func (router *router) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (router *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	if r, ok := router.routes[req.URL.Path]; ok {
-		if handler, ok := r.handlers[req.Method]; ok {
-			fmt.Println("ServeHTTP:", req.Method, req.URL.Path)
-			handler(w, req)
-			return
-		}
-		router.count(req.URL.Path, req.Method)
+	r, ok := router.match(req.URL.Path)
+	if !ok {
+		http.NotFound(w, req)
+		return
+	}
+	handler, ok := r.handlers[req.Method]
+	if !ok {
+		router.count(r.path, req.Method)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	for prefix, r := range router.prefixes {
-		if strings.HasPrefix(req.URL.Path, prefix) {
-			if handler, ok := r.handlers[req.Method]; ok {
-				handler(w, req)
-				return
-			}
-			router.count(prefix, req.Method)
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
+	// the files served under a prefix are not logged
+	if _, exact := router.routes[req.URL.Path]; exact {
+		fmt.Println("ServeHTTP:", req.Method, req.URL.Path)
 	}
-	http.NotFound(w, req)
+	handler(w, req)
 }
