@@ -32,10 +32,11 @@ const (
 var walletActions = []string{setupWalletPath, walletCreatePath, unlockPath}
 
 // bootstrapWords is the configured recovery seed; no word can show up in a response by chance.
+// As in a real seed, the words are made of letters only.
 func bootstrapWords() []string {
 	words := make([]string, 24)
 	for i := range words {
-		words[i] = fmt.Sprintf("bootword%02d", i)
+		words[i] = "bootword" + string(rune('a'+i))
 	}
 	return words
 }
@@ -210,7 +211,7 @@ func recordInitWallet(h *testsupport.TestHarness) *[]initCall {
 	calls := &[]initCall{}
 	h.GrpcFactory.WalletUnlocker.On("InitWallet", mock.Anything, mock.Anything).
 		Run(func(args mock.Arguments) {
-			connection := h.GrpcFactory.Connections[len(h.GrpcFactory.Connections)-1]
+			connection := lastConnection(h)
 			*calls = append(*calls, initCall{
 				request:      args.Get(1).(*lnrpc.InitWalletRequest),
 				address:      connection.Address,
@@ -377,7 +378,7 @@ func TestSetupNode_UnusableSeedNeverInitialisesAWallet(t *testing.T) {
 		"none":     "",
 		"one word": words[0],
 		"23 words": strings.Join(words[:23], " "),
-		"25 words": strings.Join(append(bootstrapWords(), "bootword24"), " "),
+		"25 words": strings.Join(append(bootstrapWords(), "bootwordy"), " "),
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := setupNodeHarness(lnrpc.WalletState_NON_EXISTING, withBootstrapSeed(seed))
@@ -516,8 +517,8 @@ func TestSetupNode_ServesOnlyTheBootstrapNode(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, page.Code)
 	assert.Contains(t, page.Body.String(), "lnd-2")
-	require.NotEmpty(t, h.GrpcFactory.Connections, "the state of the node is read")
-	for _, connection := range h.GrpcFactory.Connections {
+	require.NotEmpty(t, openedConnections(h), "the state of the node is read")
+	for _, connection := range openedConnections(h) {
 		assert.Equal(t, address, connection.Address)
 	}
 

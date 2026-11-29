@@ -40,6 +40,7 @@ func TestAuthz_UserListsOnlyTheirNode(t *testing.T) {
 	h := testsupport.NewTestHarness()
 	knownNodes(h, "lnd-0", "lnd-1", "lnd-2")
 	readyNodes(h)
+	newBakery(h) // a user reaches their node with a baked macaroon
 	cookie := h.LoginAs(accountdomain.RoleUser, "lnd-1")
 
 	js := send(h, http.MethodGet, "/api/v1/lightning/nodes", nil, withCookies(cookie))
@@ -123,6 +124,7 @@ func TestAuthz_UserDrivesTheirOwnNode(t *testing.T) {
 	h.GrpcFactory.Lightning.On("ListChannels", mock.Anything, mock.Anything).Return(&lnrpc.ListChannelsResponse{}, nil)
 	h.GrpcFactory.Lightning.On("PendingChannels", mock.Anything, mock.Anything).Return(&lnrpc.PendingChannelsResponse{}, nil)
 	h.GrpcFactory.Lightning.On("ConnectPeer", mock.Anything, mock.Anything).Return(&lnrpc.ConnectPeerResponse{}, nil)
+	newBakery(h) // a user reaches their node with a baked macaroon
 	cookie := h.LoginAs(accountdomain.RoleUser, "lnd-1")
 
 	panel := send(h, http.MethodGet, "/node/panel?id=lnd-1", nil, withCookies(cookie), asHTMX())
