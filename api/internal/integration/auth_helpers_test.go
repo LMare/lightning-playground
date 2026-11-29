@@ -25,6 +25,7 @@ const (
 	setupPath      = "/setup"
 	setupNodePath  = "/setup/node"
 	adminUsersPath = "/admin/users"
+	accountPath    = "/account"
 	logoutPath     = "/api/v1/auth/logout"
 	passwordPath   = "/api/v1/auth/password"
 	accountsPath   = "/api/v1/accounts"
@@ -281,7 +282,7 @@ func nodeRoutes(id string) []appRoute {
 }
 
 // protectedPages are the navigable pages that need a session.
-var protectedPages = []string{"/", "/hello", "/node", "/node/panel?id=lnd-0", adminUsersPath, setupNodePath}
+var protectedPages = []string{"/", "/hello", "/node", "/node/panel?id=lnd-0", accountPath, adminUsersPath, setupNodePath}
 
 // apiRoutes is every API route of the authorization table.
 func apiRoutes() []appRoute {
@@ -294,6 +295,7 @@ func apiRoutes() []appRoute {
 		{http.MethodGet, accountsPath, nil},
 		{http.MethodPost, accountsPath, url.Values{"username": {"mallory"}, "password": {userPassword}, "confirm": {userPassword}, "nodeId": {""}}},
 		{http.MethodPut, assignPath, url.Values{"accountId": {"any"}, "nodeId": {"lnd-1"}}},
+		{http.MethodPost, setupWalletPath, url.Values{"password": {pwd}, "confirm": {pwd}}},
 	}
 	for _, r := range nodeRoutes("lnd-0") {
 		if strings.HasPrefix(r.path, "/api/") {

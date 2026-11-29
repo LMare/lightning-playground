@@ -263,14 +263,59 @@ func TestAccounts_RegularUsersAreForbidden(t *testing.T) {
 					{http.MethodPut, assignPath, assignForm(mallory.ID, "lnd-2")},
 					{http.MethodGet, adminUsersPath, nil},
 					{http.MethodGet, setupNodePath, nil},
+					{http.MethodPost, setupWalletPath, url.Values{"password": {userPassword}, "confirm": {userPassword}}},
 				} {
 					rr := send(h, r.method, r.path, r.form, append(options, withCookies(cookie))...)
 
 					assert.Equal(t, http.StatusForbidden, rr.Code, r.name())
 				}
 				assert.ElementsMatch(t, before, allAccounts(t, h))
+				assert.Empty(t, h.GrpcFactory.Connections, "no node is reached")
 			})
 		}
+	}
+}
+
+// users-admin follow-up F1: the node of the admin never changes, so it never becomes free.
+func TestAccounts_TheAdminsNodeCannotBeChanged(t *testing.T) {
+	for name, nodeID := range map[string]string{
+		"unassign":             "",
+		"move to a free node":  "lnd-2",
+		"assign its own again": "lnd-0",
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := accountsHarness()
+			admin := requireAccount(t, h, testsupport.AdminUsername)
+			before := allAccounts(t, h)
+
+			assertRejected(t, h, appRoute{http.MethodPut, assignPath, assignForm(admin.ID, nodeID)}, h.AdminCookie())
+
+			assert.ElementsMatch(t, before, allAccounts(t, h))
+		})
+	}
+}
+
+// users-admin follow-up F4: the HTML contract of the page changing the password.
+func TestAccountPage_PasswordForm(t *testing.T) {
+	h := accountsHarness()
+	for name, cookie := range map[string]*http.Cookie{
+		"admin":               h.AdminCookie(),
+		"user without a node": h.LoginAs(accountdomain.RoleUser, ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			full := send(h, http.MethodGet, accountPath, nil, withCookies(cookie))
+			fragment := send(h, http.MethodGet, accountPath, nil, withCookies(cookie), asHTMX())
+
+			require.Equal(t, http.StatusOK, full.Code)
+			assert.True(t, activeMenuLink(full.Body.String(), accountPath))
+			assertFragmentOnly(t, fragment, accountPath)
+			for _, doc := range []*html.Node{parseDocument(t, full.Body.String()), parseHTML(t, fragment.Body.String())} {
+				form := one(t, doc, withValue("hx-post", passwordPath), "password form")
+				assert.Equal(t, "form", form.Data)
+				fields := []string{"currentPassword", "password", "confirm"}
+				assertFields(t, form, fields, fields...)
+			}
+		})
 	}
 }
 

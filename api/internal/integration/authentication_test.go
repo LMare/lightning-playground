@@ -238,7 +238,7 @@ func TestLogout_InvalidatesTheSessionAndRotatesTheBrowserID(t *testing.T) {
 			assert.NotEqual(t, sidA, sid.Value)
 			assertSignedOut(t, h, cookie, "after logout")
 			assertRedirect(t, send(h, http.MethodGet, "/node", nil, withCookies(cookie)), loginPath, "old cookie")
-			assert.NotEqual(t, cookie.Value, other.Value)
+			assertSignedIn(t, h, other, "logout ends only its own session")
 		})
 	}
 }
@@ -288,6 +288,7 @@ func TestCSRF_CrossSiteWritesAreForbidden(t *testing.T) {
 		{http.MethodDelete, "/api/v1/lightning/peer", nil},
 		{http.MethodPost, accountsPath, url.Values{"username": {"mallory"}, "password": {userPassword}, "confirm": {userPassword}, "nodeId": {""}}},
 		{http.MethodPost, logoutPath, url.Values{}},
+		{http.MethodPost, setupWalletPath, url.Values{"password": {pwd}, "confirm": {pwd}}},
 	}
 	for name, header := range foreign {
 		for _, r := range writes {
