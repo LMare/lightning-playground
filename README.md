@@ -207,6 +207,7 @@ kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 6
 ```
   6. Check the balance of a node in the "Balance" section: on-chain confirmed, unconfirmed and total, then the channel balances (local, remote, pending open, in-flight HTLCs). Each amount in sat also shows an approximate BTC value (2 decimals).
      The balance is refreshed when a node is selected, after a channel is opened or closed, or with the ↻ button. The wallet must be unlocked.
+  7. Look at the "Channel graph" page to see the nodes you can access and the channels between them, with their capacity, state and, where you can see them, the balance on each side: a payment can only follow channels whose sending side holds enough balance. A user sees the balances of their own node's channels only.
 
 ### Adding lnd node (increase de replicas number)
 ```bash
