@@ -296,6 +296,9 @@ func apiRoutes() []appRoute {
 		{http.MethodPost, accountsPath, url.Values{"username": {"mallory"}, "password": {userPassword}, "confirm": {userPassword}, "nodeId": {""}}},
 		{http.MethodPut, assignPath, url.Values{"accountId": {"any"}, "nodeId": {"lnd-1"}}},
 		{http.MethodPost, setupWalletPath, url.Values{"password": {pwd}, "confirm": {pwd}}},
+		{http.MethodGet, labelsPath, nil},
+		{http.MethodPut, labelsPath, labelForm(peerA, "Mallory")},
+		{http.MethodDelete, labelsPath, unlabelForm(peerA)},
 	}
 	for _, r := range nodeRoutes("lnd-0") {
 		if strings.HasPrefix(r.path, "/api/") {

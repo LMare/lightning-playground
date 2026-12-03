@@ -257,6 +257,7 @@ func TestPages_EveryLinkResolves(t *testing.T) {
 		"GET /node/panel", "GET /api/v1/lightning/nodes", "GET /api/v1/lightning/nodeInfo", "GET /api/v1/lightning/uri", "GET /api/v1/lightning/balance",
 		"GET /api/v1/lightning/channels", "POST /api/v1/lightning/wallet/unlock", "POST /api/v1/lightning/wallet/create", "PUT /api/v1/lightning/alias",
 		"POST /api/v1/lightning/peer", "POST /api/v1/lightning/channel", "POST /api/v1/lightning/invoice", "POST /api/v1/lightning/payment",
+		"GET /api/v1/lightning/peer-labels", "PUT /api/v1/lightning/peer-labels", "DELETE /api/v1/lightning/peer-labels",
 	} {
 		assert.True(t, seen[want], "the crawled screens should link %s", want)
 	}
