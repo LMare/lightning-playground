@@ -56,6 +56,13 @@ type ChannelGateway interface {
 	CloseChannel(ctx context.Context, id domain.NodeID, point domain.ChannelPoint, force bool) (string, error)
 }
 
+// GraphGateway is the outbound port to read the channel graph known by a node.
+type GraphGateway interface {
+	// DescribeGraph returns the announced graph plus the node's own private channels. Its channels
+	// carry no balance.
+	DescribeGraph(ctx context.Context, id domain.NodeID) (domain.NetworkGraph, error)
+}
+
 // PaymentGateway is the outbound port to receive and send payments.
 type PaymentGateway interface {
 	// CreateInvoice returns the payment request of a short-lived invoice.

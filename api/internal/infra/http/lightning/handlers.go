@@ -12,13 +12,31 @@ import (
 	"github.com/Lmare/lightning-playground/api/internal/infra/http/common"
 )
 
-func NewHandler(nodeService *application.NodeService, channelService *application.ChannelService) *Handler {
-	return &Handler{nodeService: nodeService, channelService: channelService}
+func NewHandler(nodeService *application.NodeService, channelService *application.ChannelService, graphService *application.GraphService) *Handler {
+	return &Handler{nodeService: nodeService, channelService: channelService, graphService: graphService}
 }
 
 type Handler struct {
 	nodeService    *application.NodeService
 	channelService *application.ChannelService
+	graphService   *application.GraphService
+}
+
+// HandleChannelGraph draws the channel graph of the nodes the signed-in account may read. It takes
+// no node parameter: the viewer decides which nodes are read.
+func (h *Handler) HandleChannelGraph(response http.ResponseWriter, request *http.Request) {
+	viewer := common.ViewerOf(request)
+	graph, err := h.graphService.ChannelGraph(request.Context(), viewer)
+	if err != nil {
+		common.Fail(response, request, "Unable to read the channel graph.", err)
+		return
+	}
+
+	if common.IsHTMX(request) {
+		common.HTMXResponse(response, templates, "channelGraph.gohtml", toChannelGraphView(graph, !viewer.HasNode()))
+	} else {
+		common.JSONResponse(response, toChannelGraphDTO(graph))
+	}
 }
 
 // nodeIDFromRequest reads and validates the "id" parameter, and checks that the signed-in account

@@ -20,6 +20,9 @@ func NodeViewer(id NodeID) Viewer { return Viewer{node: id} }
 // NoNodeViewer has access to no node.
 func NoNodeViewer() Viewer { return Viewer{} }
 
+// HasNode tells whether the viewer has access to at least one node.
+func (v Viewer) HasNode() bool { return v.admin || v.node != "" }
+
 // CanAccess tells whether the viewer may see and drive the node.
 func (v Viewer) CanAccess(id NodeID) bool {
 	return v.admin || (v.node != "" && v.node == id)

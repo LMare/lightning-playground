@@ -27,6 +27,7 @@ type ActivePage string
 const (
 	PageHello   ActivePage = "hello"
 	PageNode    ActivePage = "node"
+	PageGraph   ActivePage = "graph"
 	PageAccount ActivePage = "account"
 	PageUsers   ActivePage = "users"
 )

@@ -184,6 +184,12 @@ func (m *MockLightningClient) ListChannels(ctx context.Context, in *lnrpc.ListCh
 	return resp, args.Error(1)
 }
 
+func (m *MockLightningClient) DescribeGraph(ctx context.Context, in *lnrpc.ChannelGraphRequest, _ ...grpc.CallOption) (*lnrpc.ChannelGraph, error) {
+	args := m.Called(ctx, in)
+	resp, _ := args.Get(0).(*lnrpc.ChannelGraph)
+	return resp, args.Error(1)
+}
+
 func (m *MockLightningClient) PendingChannels(ctx context.Context, in *lnrpc.PendingChannelsRequest, _ ...grpc.CallOption) (*lnrpc.PendingChannelsResponse, error) {
 	args := m.Called(ctx, in)
 	resp, _ := args.Get(0).(*lnrpc.PendingChannelsResponse)
@@ -219,7 +225,9 @@ func (s *CloseStream) Recv() (*lnrpc.CloseStatusUpdate, error) {
 // GrpcClientFactoryMock hands out the given mocked LND clients for any node.
 type GrpcClientFactoryMock struct {
 	Lightning *MockLightningClient
-	Router    *MockRouterClient
+	// LightningByAddress overrides Lightning for a given node address (e.g. "lnd-1.lnd.test:10009").
+	LightningByAddress map[string]*MockLightningClient
+	Router             *MockRouterClient
 	// State is the default State service mock.
 	State *MockStateClient
 	// StateByAddress overrides State for a given node address (e.g. "lnd-1.lnd.test:10009").
@@ -259,7 +267,11 @@ func (f *GrpcClientFactoryMock) NewClient(conn lnd.NodeConnection) (lnd.GrpcClie
 	if st, ok := f.StateByAddress[conn.Address]; ok {
 		state = st
 	}
-	return &mockClient{lightning: f.Lightning, router: f.Router, state: state, unlocker: f.WalletUnlocker, peers: f.Peers}, nil
+	var lightning lnrpc.LightningClient = f.Lightning
+	if m, ok := f.LightningByAddress[conn.Address]; ok {
+		lightning = m
+	}
+	return &mockClient{lightning: lightning, router: f.Router, state: state, unlocker: f.WalletUnlocker, peers: f.Peers}, nil
 }
 
 type mockClient struct {

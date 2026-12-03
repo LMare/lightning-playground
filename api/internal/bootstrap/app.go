@@ -52,6 +52,7 @@ type services struct {
 	account    *accountapp.AccountService
 	node       *lightningapp.NodeService
 	channel    *lightningapp.ChannelService
+	graph      *lightningapp.GraphService
 	nodeAccess *lightningapp.NodeAccessService
 }
 
@@ -131,6 +132,7 @@ func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Confi
 		account:    accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node),
 		node:       node,
 		channel:    lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus), lightningapp.WithPeerLabels(r.PeerLabel)),
+		graph:      lightningapp.NewGraphService(r.Node, lnd, lnd, lnd, r.PeerLabel),
 		nodeAccess: lightningapp.NewNodeAccessService(lnd),
 	}
 }
@@ -159,7 +161,7 @@ func InitHandlers(s *services, hub *sse.Hub, conf *config.Config, readinessCheck
 			BootstrapNode:        conf.BootstrapNode,
 			SessionCheckInterval: conf.StreamSessionCheckInterval,
 		}),
-		lightning:   lightninghttp.NewHandler(s.node, s.channel),
+		lightning:   lightninghttp.NewHandler(s.node, s.channel, s.graph),
 		probe:       common.NewProbeHandler(readinessChecks...),
 		version:     common.NewVersionHandler(conf.Version),
 		streamEvent: common.NewStreamHandler(hub),

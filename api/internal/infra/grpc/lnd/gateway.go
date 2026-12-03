@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"slices"
 	"strings"
 	"unicode"
@@ -21,7 +22,7 @@ import (
 )
 
 // Gateway is the outbound adapter talking to LND nodes over gRPC.
-// It implements the NodeInspector, WalletGateway, ChannelGateway, PaymentGateway and
+// It implements the NodeInspector, WalletGateway, ChannelGateway, GraphGateway, PaymentGateway and
 // NodeAccessRevoker ports.
 //
 // The macaroon it authenticates with depends on the actor of the context: the admin one for the
@@ -39,6 +40,7 @@ type GatewayOption func(*Gateway)
 var (
 	_ port.NodeInspector  = (*Gateway)(nil)
 	_ port.ChannelGateway = (*Gateway)(nil)
+	_ port.GraphGateway   = (*Gateway)(nil)
 	_ port.PaymentGateway = (*Gateway)(nil)
 	_ port.WalletGateway  = (*Gateway)(nil)
 )
@@ -134,7 +136,13 @@ func (g *Gateway) GetInfo(ctx context.Context, id domain.NodeID) (domain.NodeInf
 		network = chains[0].GetNetwork()
 	}
 
+	pubKey, err := domain.ParsePeerPubKey(resp.GetIdentityPubkey())
+	if err != nil {
+		pubKey = ""
+	}
+
 	return domain.NodeInfo{
+		PubKey:              pubKey,
 		Alias:               resp.GetAlias(),
 		Color:               resp.GetColor(),
 		NumPendingChannels:  resp.GetNumPendingChannels(),
@@ -465,6 +473,52 @@ func (g *Gateway) ListChannels(ctx context.Context, id domain.NodeID) ([]domain.
 		}
 	}
 	return channels, nil
+}
+
+// DescribeGraph reads the channel graph the node knows, with its own private channels. A channel
+// is inactive when a policy of it is disabled. Entries LND sends with an invalid key or channel
+// point are skipped.
+func (g *Gateway) DescribeGraph(ctx context.Context, id domain.NodeID) (domain.NetworkGraph, error) {
+	client, err := g.open(ctx, id)
+	if err != nil {
+		return domain.NetworkGraph{}, err
+	}
+	defer client.Close()
+
+	resp, err := client.GetLightningClient().DescribeGraph(ctx, &lnrpc.ChannelGraphRequest{IncludeUnannounced: true})
+	if err != nil {
+		return domain.NetworkGraph{}, exception.NewError(fmt.Sprintf("Unable to describe the graph of Node[%s]", id), err)
+	}
+
+	graph := domain.NetworkGraph{
+		Nodes:    make([]domain.GraphNode, 0, len(resp.GetNodes())),
+		Channels: make([]domain.GraphChannel, 0, len(resp.GetEdges())),
+	}
+	for _, n := range resp.GetNodes() {
+		key, err := domain.ParsePeerPubKey(n.GetPubKey())
+		if err != nil {
+			log.Printf("[WARN] graph of Node[%s]: skipping a node with an invalid public key", id)
+			continue
+		}
+		graph.Nodes = append(graph.Nodes, domain.GraphNode{PubKey: key, Alias: n.GetAlias(), Color: n.GetColor()})
+	}
+	for _, e := range resp.GetEdges() {
+		point, errPoint := domain.ParseChannelPoint(e.GetChanPoint())
+		node1, err1 := domain.ParsePeerPubKey(e.GetNode1Pub())
+		node2, err2 := domain.ParsePeerPubKey(e.GetNode2Pub())
+		if errPoint != nil || err1 != nil || err2 != nil {
+			log.Printf("[WARN] graph of Node[%s]: skipping channel %d with an invalid point or key", id, e.GetChannelId())
+			continue
+		}
+		status := domain.ChannelActive
+		if e.GetNode1Policy().GetDisabled() || e.GetNode2Policy().GetDisabled() {
+			status = domain.ChannelInactive
+		}
+		graph.Channels = append(graph.Channels, domain.GraphChannel{
+			Point: point, Node1: node1, Node2: node2, CapacitySat: e.GetCapacity(), Status: status,
+		})
+	}
+	return graph, nil
 }
 
 // CloseChannel requests the close and returns the closing txid from the first update of the stream.
