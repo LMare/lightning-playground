@@ -231,6 +231,8 @@ kubectl scale statefulset lnd --replicas=5
 
 **Upgrading an existing cluster (one time):** a StatefulSet previously applied with `replicas: 4` keeps that field in its last applied configuration, and the first `kubectl apply` would scale back to 4. Before the first deploy with this version, remove it: `kubectl apply edit-last-applied statefulset/lnd -n lightning-playground` and delete the `replicas` line (or start from a fresh environment). If you miss it, `make ensure-lnd-nodes` scales back up from the volumes and nothing is lost.
 
+**Note: the first deploy restarts the lnd nodes.** Removing `replicas` from the manifest changes the StatefulSet apply, and the lnd pods can restart once (brief downtime, wallets must be unlocked again if they are not auto-unlocked). Do the `edit-last-applied` step above first to avoid scaling back to 4 in between, and run the deploy at a quiet time.
+
 ## Regenerate the bootstrap seed
 To replace the public seed of the repository with your own (still simnet only), generate a seed and its first address with a throwaway btcd and LND, on an isolated Docker network, from the repository root:
 ```bash

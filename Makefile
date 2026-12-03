@@ -35,12 +35,13 @@ create-cluster:
 delete-cluster:
 	kind delete cluster --name $(CLUSTER)
 
-deploy:
-	kubectl apply -f kubernetes/manifests/namespace.yaml; \
-	while [ "$$(kubectl get ns lightning-playground -o jsonpath='{.status.phase}')" != "Active" ]; do sleep 1; done; \
-	kubectl apply -R -f kubernetes/manifests; \
-	kubectl config set-context --current --namespace=lightning-playground; \
-	$(MAKE) ensure-lnd-nodes
+deploy: apply-manifests ensure-lnd-nodes
+
+apply-manifests:
+	kubectl apply -f kubernetes/manifests/namespace.yaml
+	while [ "$$(kubectl get ns lightning-playground -o jsonpath='{.status.phase}')" != "Active" ]; do sleep 1; done
+	kubectl apply -R -f kubernetes/manifests
+	kubectl config set-context --current --namespace=lightning-playground
 
 # The lnd StatefulSet has no "replicas" in its manifest, so a deploy does not set the count. This
 # target brings it to max(LND_MIN_NODES, current replicas, highest lnd-data-lnd-N volume + 1) and
@@ -128,4 +129,4 @@ deploy-postgres:
 
 
 
-.PHONY: load-images create-cluster delete-cluster deploy ensure-lnd-nodesadd-in-hosts all check-deps bake-all bake-app bump-version refresh-new-version deploy-monitoring-stack deploy-postgres
+.PHONY: load-images create-cluster delete-cluster deploy apply-manifests ensure-lnd-nodes add-in-hosts all check-deps bake-all bake-app bump-version refresh-new-version deploy-monitoring-stack deploy-postgres
