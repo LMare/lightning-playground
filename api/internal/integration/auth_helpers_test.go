@@ -296,6 +296,8 @@ func apiRoutes() []appRoute {
 		{http.MethodGet, accountsPath, nil},
 		{http.MethodPost, accountsPath, url.Values{"username": {"mallory"}, "password": {userPassword}, "confirm": {userPassword}, "nodeId": {""}}},
 		{http.MethodPut, assignPath, url.Values{"accountId": {"any"}, "nodeId": {"lnd-1"}}},
+		{http.MethodGet, nodePoolPath, nil},
+		{http.MethodPost, nodePoolPath, url.Values{}},
 		{http.MethodPost, setupWalletPath, url.Values{"password": {pwd}, "confirm": {pwd}}},
 		{http.MethodGet, labelsPath, nil},
 		{http.MethodPut, labelsPath, labelForm(peerA, "Mallory")},

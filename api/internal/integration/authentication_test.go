@@ -288,6 +288,7 @@ func TestCSRF_CrossSiteWritesAreForbidden(t *testing.T) {
 		{http.MethodDelete, "/api/v1/lightning/peer", nil},
 		{http.MethodPost, accountsPath, url.Values{"username": {"mallory"}, "password": {userPassword}, "confirm": {userPassword}, "nodeId": {""}}},
 		{http.MethodPost, logoutPath, url.Values{}},
+		{http.MethodPost, nodePoolPath, url.Values{}},
 		{http.MethodPost, setupWalletPath, url.Values{"password": {pwd}, "confirm": {pwd}}},
 	}
 	for name, header := range foreign {

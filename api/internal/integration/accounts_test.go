@@ -262,6 +262,8 @@ func TestAccounts_RegularUsersAreForbidden(t *testing.T) {
 					{http.MethodPost, accountsPath, newUserForm("eve", userPassword, userPassword, "")},
 					{http.MethodPut, assignPath, assignForm(mallory.ID, "lnd-2")},
 					{http.MethodGet, adminUsersPath, nil},
+					{http.MethodGet, nodePoolPath, nil},
+					{http.MethodPost, nodePoolPath, url.Values{}},
 					{http.MethodGet, setupNodePath, nil},
 					{http.MethodPost, setupWalletPath, url.Values{"password": {userPassword}, "confirm": {userPassword}}},
 				} {
