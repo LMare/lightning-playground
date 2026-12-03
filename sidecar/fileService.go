@@ -125,6 +125,7 @@ func WatchFilePattern(c *Callback) error {
 		return nil
 	})
 	if err != nil {
+		watcher.Close() // a retry must not leak an inotify instance
 		return fmt.Errorf("error adding basePath: %w", err)
 	}
 

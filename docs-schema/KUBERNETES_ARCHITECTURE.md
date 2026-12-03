@@ -79,7 +79,7 @@
 | **Interface** | Servie par l'API (port 8080, publié en 3000) | Servie par l'API, exposée par `app-ingress` (pas de service frontend) |
 | **API** | Single container | Deployment with sidecar (2 containers, 2 replicas) |
 | **BTCD** | Service | StatefulSet + PVC (persistent blockchain) |
-| **LND** | 2 services | StatefulSet with 4 replicas (lnd-0, 1, 2, 3) |
+| **LND** | 2 services | StatefulSet without a fixed replica count (4 at first, then `make ensure-lnd-nodes` and the Users page of the api only scale up) |
 | **NATS** | Service `nats` (hors compose, rien publié) | Deployment (1 pod, sans volume) + Service `nats` (ClusterIP) |
 | **Réseau** | Docker bridge | Service DNS (lnd-0.lnd-headless.svc.cluster.local) |
 | **Volumes** | Named volumes | PersistentVolumeClaim (PVC) |
@@ -107,7 +107,8 @@ replicas: 1
 ```yaml
 # BTCD & LND - identité stable, persistence
 kind: StatefulSet
-replicas: 4  # lnd-0, lnd-1, lnd-2, lnd-3
+# lnd : pas de `replicas` dans le manifeste (le nombre appartient au cluster) ;
+# `make ensure-lnd-nodes` le monte au moins à 4, la page Users de l'api ajoute des nœuds (Role api-lnd-scaler)
 ```
 
 **Usage** : Services avec état persistent (blockchain, wallets, channels)
@@ -149,7 +150,14 @@ app-ingress  (host lightning-playground.local, service api, port api)
 - lnd-service-account
 
 # Avec Roles/RoleBindings pour accéder aux secrets
+
+# Role api-lnd-scaler (api-role.yaml, api-rolebinding.yaml) : get/update de
+# statefulsets/scale, resourceNames lnd, rien d'autre. Utilisé par l'api pour ajouter un nœud.
 ```
+
+Le pod `api` désactive le montage automatique du jeton (`automountServiceAccountToken: false`) et monte un volume projeté `kube-api-access` (jeton de 3607 s, `ca.crt`, namespace) en lecture seule dans les conteneurs `api` et `sidecar`, pas dans `debug`. Le `sidecar` en a besoin pour lire et surveiller le Secret `lnd-credentials` ; conséquence : il peut aussi scaler `lnd`, comme l'api (même ServiceAccount).
+
+Les sidecars (`sidecar-api`, `sidecar-lnd`) ne s'arrêtent plus sur une erreur : chaque étape est rejouée (`sidecar/retry.go`, 1 s doublant jusqu'à 30 s) et la surveillance du Secret se réarme quand le watch se ferme.
 
 ### 7. **Secret**
 ```yaml
@@ -362,7 +370,7 @@ replicas: 1  # Un seul serveur NATS, sans clustering : une panne de NATS rend le
 strategy: Recreate  # pas de rollout en parallèle : deux serveurs non groupés ne se voient pas
 
 # lnd-statefulset.yaml
-replicas: 4  # Peut scaler
+# pas de `replicas` : voir `make ensure-lnd-nodes` (ne fait que monter)
 # - lnd-0, lnd-1, lnd-2, lnd-3 = nœuds Lightning
 # (Watchtower sera ajoutée plus tard)
 ```

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -43,42 +44,70 @@ func WatchSecretModified(c *Callback) error {
 		return fmt.Errorf("missing or incorrect type for the context: secretName")
 	}
 
-	clientset, err := kubernetesClient()
-	if err != nil {
-		return fmt.Errorf("error on kubernetes client: %w", err)
+	var clientset kubernetes.Interface
+	if injected, ok := c.Context["clientset"].(kubernetes.Interface); ok {
+		clientset = injected
+	} else {
+		real, err := kubernetesClient()
+		if err != nil {
+			return fmt.Errorf("error on kubernetes client: %w", err)
+		}
+		clientset = real
 	}
 
 	// Watch on the Secret inside the namespace
-	watchInterface, err := clientset.CoreV1().Secrets(namespace).Watch(
-		context.TODO(),
-		metav1.ListOptions{
-			FieldSelector: fmt.Sprintf("metadata.name=%s", secretName),
-		},
-	)
+	startWatch := func() (watch.Interface, error) {
+		w, err := clientset.CoreV1().Secrets(namespace).Watch(
+			context.TODO(),
+			metav1.ListOptions{
+				FieldSelector: fmt.Sprintf("metadata.name=%s", secretName),
+			},
+		)
+		if err != nil {
+			return nil, fmt.Errorf("error on watching %s.%s : %w", namespace, secretName, err)
+		}
+		return w, nil
+	}
+	watchInterface, err := startWatch()
 	if err != nil {
-		return fmt.Errorf("error on watching %s.%s : %w", namespace, secretName, err)
+		return err
 	}
 
 	go func() {
 		fmt.Println("[Sidecar : WatchSecretModified] Routine launched")
-		// Boucle sur les événements
-		for event := range watchInterface.ResultChan() {
-			switch event.Type {
-			case watch.Modified:
-				fmt.Println("Secret modified")
-				secret, ok := event.Object.(*v1.Secret)
-				if !ok {
-					fmt.Println("Object unexpected")
-					continue
-				}
-				c.Context["secret"] = secret
-				err = c.Clone().CallNext()
-				if err != nil {
-					fmt.Println("error on watching secret callback : ", err)
+		for {
+			started := time.Now()
+			// A new watch starts with the current object as Added, so a change missed between
+			// two watches is applied too.
+			for event := range watchInterface.ResultChan() {
+				switch event.Type {
+				case watch.Added, watch.Modified:
+					secret, ok := event.Object.(*v1.Secret)
+					if !ok {
+						fmt.Println("Object unexpected")
+						continue
+					}
+					fmt.Println("Secret", event.Type)
+					c.Context["secret"] = secret
+					if err := c.Clone().CallNext(); err != nil {
+						fmt.Println("error on watching secret callback : ", err)
+					}
 				}
 			}
+			// The API server ends a watch from time to time: watch again.
+			fmt.Println("[Sidecar : WatchSecretModified] Watch closed, watching again")
+			if time.Since(started) < time.Second {
+				time.Sleep(time.Second) // do not spin when the server closes at once
+			}
+			_ = Retry(context.Background(), "re-watch secret "+secretName, func() error {
+				w, err := startWatch()
+				if err != nil {
+					return err
+				}
+				watchInterface = w
+				return nil
+			}, RetryOptions{})
 		}
-		fmt.Println("[Sidecar : WatchSecretModified] Routine stopped")
 	}()
 	return nil
 }

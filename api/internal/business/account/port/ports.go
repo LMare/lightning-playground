@@ -58,6 +58,16 @@ type Clock interface {
 	Now() time.Time
 }
 
+// NodeProvisioner adds nodes to the platform. A platform that cannot returns
+// domain.ErrProvisioningUnsupported from both methods.
+type NodeProvisioner interface {
+	// Requested lists the nodes the platform runs or is starting, oldest first.
+	Requested(ctx context.Context) ([]string, error)
+	// AddNode asks for one node more than `seen`, the length of Requested the caller saw, and
+	// returns its id. domain.ErrProvisioningConflict when the platform no longer has `seen` nodes.
+	AddNode(ctx context.Context, seen int) (string, error)
+}
+
 // NodeCatalog lists the existing nodes, to which accounts can be assigned.
 type NodeCatalog interface {
 	GetNodesIds() ([]string, error)

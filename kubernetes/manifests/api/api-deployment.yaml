@@ -20,13 +20,43 @@ spec:
     spec:
       enableServiceLinks: false # a Service named "api" would inject API_PORT=tcp://... and override the API_PORT env key
       serviceAccountName: api-service-account
+      # The Kubernetes API token is not mounted everywhere: the api (it scales lnd) and the sidecar
+      # (it reads the lnd secrets) mount it from the projected volume below; the debug container
+      # does not get it.
+      automountServiceAccountToken: false
       volumes:
         - name: lnd-shared-data
           emptyDir: {}
+        - name: kube-api-access # same content as the automounted service account volume
+          projected:
+            defaultMode: 420 # 0644, as the automounted volume
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3607
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        apiVersion: v1
+                        fieldPath: metadata.namespace
       containers:
         - name: api
           image: LMare/lightning-playground-api:v0.3.1
           env:
+            - name: NODE_PROVISIONER # the Users page adds a node by scaling the lnd StatefulSet
+              value: kubernetes
+            - name: MAX_LND_NODES
+              value: "8"
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
             - name: NATS_URL
               value: nats://nats.lightning-playground.svc.cluster.local:4222
             - name: BOOTSTRAP_WALLET_SEED # simnet only, public (see api-bootstrap-secret.yaml)
@@ -42,6 +72,9 @@ spec:
           volumeMounts:
             - name: lnd-shared-data
               mountPath: /app/node-storage
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
           livenessProbe:
             httpGet:
               path: /health
@@ -60,6 +93,9 @@ spec:
           volumeMounts:
             - name: lnd-shared-data
               mountPath: /app/nodes-storage
+            - name: kube-api-access
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
 
         - name: debug
           image: busybox

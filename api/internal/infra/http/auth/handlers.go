@@ -42,6 +42,7 @@ type Handler struct {
 	setup    *application.SetupService
 	accounts *application.AccountService
 	access   NodeAccess
+	states   NodeStates
 	pages    Pages
 	cookies  cookiePolicy
 	// bootstrapNode is the node given to the admin by the setup.
@@ -50,7 +51,7 @@ type Handler struct {
 }
 
 // NewHandler builds the authentication handlers.
-func NewHandler(auth *application.AuthService, setup *application.SetupService, accounts *application.AccountService, access NodeAccess, pages Pages, conf Config) *Handler {
+func NewHandler(auth *application.AuthService, setup *application.SetupService, accounts *application.AccountService, access NodeAccess, states NodeStates, pages Pages, conf Config) *Handler {
 	if conf.SessionCheckInterval <= 0 {
 		conf.SessionCheckInterval = defaultSessionCheckInterval
 	}
@@ -59,6 +60,7 @@ func NewHandler(auth *application.AuthService, setup *application.SetupService, 
 		setup:                setup,
 		accounts:             accounts,
 		access:               access,
+		states:               states,
 		pages:                pages,
 		cookies:              cookiePolicy{secureMode: conf.CookieSecure},
 		bootstrapNode:        conf.BootstrapNode,
@@ -242,11 +244,14 @@ func (h *Handler) HandleListAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// without the node list the accounts are still shown, only no node can be picked
-	free, err := h.accounts.FreeNodes(r.Context(), principal)
+	pool, err := h.accounts.NodePool(r.Context(), principal)
 	if err != nil {
 		common.LogException(err)
 	}
-	common.HTMXResponse(w, templates, "accounts.gohtml", accountsView{Accounts: dtos, FreeNodes: free})
+	fresh, used := h.splitFreeNodes(r.Context(), pool.Free)
+	common.HTMXResponse(w, templates, "accounts.gohtml", accountsView{
+		Accounts: dtos, FreshNodes: fresh, UsedNodes: used, Pool: toPoolView(pool),
+	})
 }
 
 // HandleCreateAccount creates a user.

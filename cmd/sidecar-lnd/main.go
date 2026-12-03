@@ -1,11 +1,12 @@
 package main
 
 import (
-	"os"
+	"context"
 	"fmt"
+	"os"
+
 	sidecar "github.com/Lmare/lightning-playground/sidecar"
 )
-
 
 const namespace = "lightning-playground"
 const secretBtcd = "btcd-credentials"
@@ -14,141 +15,108 @@ const mountedLndVol = "/root/.lnd/"
 const mountedBtcdVol = "/root/.btcd/"
 const macarronPattern = "*.macaroon"
 const certName = "tls.cert"
+
 var lndNodeName = os.Getenv("POD_NAME")
 
 func main() {
 	fmt.Println("[Sidecar lnd] Starting on " + lndNodeName)
-	pullBtcdSecret()
-	readLndCertAsSecretAndPatch()
-	readLndMacaroonAsSecretAndPatch()
-	watchLndMacaroonAsSecretAndPatch()
-	watchBtcdSecretModifiedAndSaveThem()
+	// Every step is retried until it works: lnd may not have written its cert yet, and the host
+	// may be out of inotify instances while many pods start. A panic would only restart the pod.
+	retry("pullBtcdSecret", pullBtcdSecret)
+	retry("readLndCertAsSecretAndPatch", readLndCertAsSecretAndPatch)
+	retry("readLndMacaroonAsSecretAndPatch", readLndMacaroonAsSecretAndPatch)
+	retry("watchLndMacaroonAsSecretAndPatch", watchLndMacaroonAsSecretAndPatch)
+	retry("watchBtcdSecretModifiedAndSaveThem", watchBtcdSecretModifiedAndSaveThem)
 	fmt.Println("[Sidecar lnd] Complete -> go to sleep")
 	select {}
 }
 
-// Read the lnd macarron and share it
-func readLndMacaroonAsSecretAndPatch() {
-	fmt.Println("[Sidecar lnd] readLndMacaroonAsSecretAndPatch...")
-	callback := &sidecar.Callback {
-	    Context : map[string]interface{} {
-			"namespace" : namespace,
-			"secretName" : secretLnd,
-			"mountedVolume" : mountedLndVol,
-			"pattern" : macarronPattern,
-			"secretPrefix" : lndNodeName,
-		},
-		Chain : []func(*sidecar.Callback) error {
-			sidecar.MountedVolumeToBasePath,
-			sidecar.FindFilesPattern,
-			sidecar.FilePathToFilePathInVolume,
-			sidecar.ReadFileAsSecret,
-			sidecar.PatchSecret,
-		},
-	}
-	if err := callback.CallNext(); err != nil {
-		fmt.Println("[Sidecar lnd] readLndMacaroonAsSecretAndPatch... Failed !")
-		panic("error on readLndMacaroonAsSecretAndPatch : %s" + err.Error())
-	}
-	fmt.Println("[Sidecar lnd] readLndMacaroonAsSecretAndPatch... Done !")
+func retry(name string, step func() error) {
+	_ = sidecar.Retry(context.Background(), name, step, sidecar.RetryOptions{})
 }
 
+// run executes a chain; a chain is consumed by its run, so each attempt builds a new one.
+func run(name string, context map[string]interface{}, chain ...func(*sidecar.Callback) error) error {
+	fmt.Println("[Sidecar lnd] " + name + "...")
+	callback := &sidecar.Callback{Context: context, Chain: chain}
+	if err := callback.CallNext(); err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	fmt.Println("[Sidecar lnd] " + name + "... Done !")
+	return nil
+}
+
+// Read the lnd macarron and share it
+func readLndMacaroonAsSecretAndPatch() error {
+	return run("readLndMacaroonAsSecretAndPatch", map[string]interface{}{
+		"namespace":     namespace,
+		"secretName":    secretLnd,
+		"mountedVolume": mountedLndVol,
+		"pattern":       macarronPattern,
+		"secretPrefix":  lndNodeName,
+	},
+		sidecar.MountedVolumeToBasePath,
+		sidecar.FindFilesPattern,
+		sidecar.FilePathToFilePathInVolume,
+		sidecar.ReadFileAsSecret,
+		sidecar.PatchSecret,
+	)
+}
 
 // Read the lnd cert and share it
-func readLndCertAsSecretAndPatch() {
-	fmt.Println("[Sidecar lnd] readLndCertAsSecretAndPatch...")
-	callback := &sidecar.Callback {
-	    Context : map[string]interface{} {
-			"namespace" : namespace,
-			"secretName" : secretLnd,
-			"mountedVolume" : mountedLndVol,
-			"filePathInVolume" : certName,
-			"secretPrefix" : lndNodeName,
-		},
-		Chain : []func(*sidecar.Callback) error {
-			sidecar.ReadFileAsSecret,
-			sidecar.PatchSecret,
-		},
-	}
-	if err := callback.CallNext(); err != nil {
-		fmt.Println("[Sidecar lnd] readLndCertAsSecretAndPatch... Failed !")
-		panic("error on readLndCertAsSecretAndPatch : %s" + err.Error())
-	}
-	fmt.Println("[Sidecar lnd] readLndCertAsSecretAndPatch... Done !")
+func readLndCertAsSecretAndPatch() error {
+	return run("readLndCertAsSecretAndPatch", map[string]interface{}{
+		"namespace":        namespace,
+		"secretName":       secretLnd,
+		"mountedVolume":    mountedLndVol,
+		"filePathInVolume": certName,
+		"secretPrefix":     lndNodeName,
+	},
+		sidecar.ReadFileAsSecret,
+		sidecar.PatchSecret,
+	)
 }
-
 
 // Get the btcd cert and Store it
-func pullBtcdSecret() {
-	fmt.Println("[Sidecar lnd] pullBtcdSecret...")
-	callback := &sidecar.Callback {
-	    Context : map[string]interface{} {
-			"namespace" : namespace,
-			"secretName" : secretBtcd,
-			"mountedVolume" : mountedBtcdVol,
-		},
-		Chain : []func(*sidecar.Callback) error {
-			sidecar.ReadSecret,
-			sidecar.MountedVolumeToBasePath,
-			sidecar.SecretToPath,
-		},
-	}
-	if err := callback.CallNext(); err != nil {
-		fmt.Println("[Sidecar lnd] pullBtcdSecret... Failed !")
-		panic("error on pullBtcdSecret : %s" + err.Error())
-	}
-	fmt.Println("[Sidecar lnd] pullBtcdSecret... Done !")
+func pullBtcdSecret() error {
+	return run("pullBtcdSecret", map[string]interface{}{
+		"namespace":     namespace,
+		"secretName":    secretBtcd,
+		"mountedVolume": mountedBtcdVol,
+	},
+		sidecar.ReadSecret,
+		sidecar.MountedVolumeToBasePath,
+		sidecar.SecretToPath,
+	)
 }
-
 
 // Check Macaroon File Update & send it as secret
-func watchLndMacaroonAsSecretAndPatch() {
-	fmt.Println("[Sidecar lnd] watchLndMacaroonAsSecretAndPatch...")
-	callback := &sidecar.Callback {
-	    Context : map[string]interface{} {
-			"namespace" : namespace,
-			"secretName" : secretLnd,
-			"mountedVolume" : mountedLndVol,
-			"pattern" : macarronPattern,
-			"secretPrefix" : lndNodeName,
-		},
-		Chain : []func(*sidecar.Callback) error {
-			sidecar.MountedVolumeToBasePath,
-			sidecar.WatchFilePattern,
-			sidecar.IfIsEventOfWriting,
-			sidecar.FilePathToFilePathInVolume,
-			sidecar.ReadFileAsSecret,
-			sidecar.PatchSecret,
-		},
-	}
-	if err := callback.CallNext(); err != nil {
-		fmt.Println("[Sidecar lnd] watchLndMacaroonAsSecretAndPatch... Failed !")
-		panic("error on watchLndMacaroonAsSecretAndPatch : " + err.Error())
-	}
-	fmt.Println("[Sidecar lnd] watchLndMacaroonAsSecretAndPatch... Done !")
+func watchLndMacaroonAsSecretAndPatch() error {
+	return run("watchLndMacaroonAsSecretAndPatch", map[string]interface{}{
+		"namespace":     namespace,
+		"secretName":    secretLnd,
+		"mountedVolume": mountedLndVol,
+		"pattern":       macarronPattern,
+		"secretPrefix":  lndNodeName,
+	},
+		sidecar.MountedVolumeToBasePath,
+		sidecar.WatchFilePattern,
+		sidecar.IfIsEventOfWriting,
+		sidecar.FilePathToFilePathInVolume,
+		sidecar.ReadFileAsSecret,
+		sidecar.PatchSecret,
+	)
 }
 
-
-
-
-// Get the lnd credentials and Store them
-func watchBtcdSecretModifiedAndSaveThem() {
-	fmt.Println("[Sidecar lnd] watchBtcdSecretModifiedAndSaveThem...")
-	callback := &sidecar.Callback {
-	    Context : map[string]interface{} {
-			"namespace" : namespace,
-			"secretName" : secretBtcd,
-			"mountedVolume" : mountedBtcdVol,
-		},
-		Chain : []func(*sidecar.Callback) error {
-			sidecar.WatchSecretModified,
-			sidecar.MountedVolumeToBasePath,
-			sidecar.SecretToPath,
-		},
-	}
-	if err := callback.CallNext(); err != nil {
-		fmt.Println("[Sidecar lnd] watchBtcdSecretModifiedAndSaveThem... Failed !")
-		panic("error on watchBtcdSecretModifiedAndSaveThem : %s" + err.Error())
-	}
-	fmt.Println("[Sidecar lnd] watchBtcdSecretModifiedAndSaveThem... Done !")
+// Watch the btcd credentials and Store them
+func watchBtcdSecretModifiedAndSaveThem() error {
+	return run("watchBtcdSecretModifiedAndSaveThem", map[string]interface{}{
+		"namespace":     namespace,
+		"secretName":    secretBtcd,
+		"mountedVolume": mountedBtcdVol,
+	},
+		sidecar.WatchSecretModified,
+		sidecar.MountedVolumeToBasePath,
+		sidecar.SecretToPath,
+	)
 }

@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"errors"
+	"log"
 	"slices"
 
 	"github.com/Lmare/lightning-playground/api/internal/business/account/domain"
@@ -15,11 +17,117 @@ type AccountService struct {
 	hasher   port.PasswordHasher
 	clock    port.Clock
 	nodes    port.NodeCatalog
+
+	provisioner port.NodeProvisioner
+	maxNodes    int
 }
 
-// NewAccountService builds the account administration use cases.
-func NewAccountService(accounts port.AccountRepository, hasher port.PasswordHasher, clock port.Clock, nodes port.NodeCatalog) *AccountService {
-	return &AccountService{accounts: accounts, hasher: hasher, clock: clock, nodes: nodes}
+// AccountOption changes an AccountService.
+type AccountOption func(*AccountService)
+
+// WithNodeProvisioner lets the admin add nodes to the platform, up to max nodes in total.
+func WithNodeProvisioner(p port.NodeProvisioner, max int) AccountOption {
+	return func(s *AccountService) {
+		s.provisioner = p
+		s.maxNodes = max
+	}
+}
+
+// unsupportedProvisioner is used when the platform has fixed nodes.
+type unsupportedProvisioner struct{}
+
+func (unsupportedProvisioner) Requested(context.Context) ([]string, error) {
+	return nil, domain.ErrProvisioningUnsupported
+}
+
+func (unsupportedProvisioner) AddNode(context.Context, int) (string, error) {
+	return "", domain.ErrProvisioningUnsupported
+}
+
+// NewAccountService builds the account administration use cases. Without WithNodeProvisioner,
+// no node can be added.
+func NewAccountService(accounts port.AccountRepository, hasher port.PasswordHasher, clock port.Clock, nodes port.NodeCatalog, options ...AccountOption) *AccountService {
+	s := &AccountService{accounts: accounts, hasher: hasher, clock: clock, nodes: nodes, provisioner: unsupportedProvisioner{}}
+	for _, option := range options {
+		option(s)
+	}
+	return s
+}
+
+// NodePool describes the nodes: the free ones, the ones starting, and whether one can be added.
+// A platform that does not answer does not fail the call: the state is "unavailable".
+func (s *AccountService) NodePool(ctx context.Context, actor domain.Principal) (domain.NodePool, error) {
+	free, err := s.FreeNodes(ctx, actor)
+	if err != nil {
+		return domain.NodePool{}, err
+	}
+	ids, err := s.nodes.GetNodesIds()
+	if err != nil {
+		return domain.NodePool{}, err
+	}
+	pool := domain.NodePool{Free: free, Count: len(ids), Max: s.maxNodes}
+	requested, err := s.provisioner.Requested(ctx)
+	switch {
+	case errors.Is(err, domain.ErrProvisioningUnsupported):
+		pool.Provisioning = domain.ProvisioningUnsupported
+		return pool, nil
+	case err != nil:
+		log.Printf("[ERROR] cannot list the requested nodes: %v", err)
+		pool.Provisioning = domain.ProvisioningUnavailable
+		return pool, nil
+	}
+	pool.Count = len(requested)
+	pool.Starting = startingNodes(requested, ids)
+	switch {
+	case len(pool.Starting) > 0:
+		pool.Provisioning = domain.ProvisioningStarting
+	case len(requested) >= s.maxNodes:
+		pool.Provisioning = domain.ProvisioningLimitReached
+	default:
+		pool.Provisioning = domain.ProvisioningAvailable
+	}
+	return pool, nil
+}
+
+// startingNodes are the requested nodes that no one lists yet.
+func startingNodes(requested, listed []string) []string {
+	var starting []string
+	for _, id := range requested {
+		if !slices.Contains(listed, id) {
+			starting = append(starting, id)
+		}
+	}
+	return starting
+}
+
+// AddNode asks the platform for one more node and returns its id. It is refused while a node
+// requested earlier is still starting, which makes a second click a no-op.
+// domain.ErrNodeStarting, domain.ErrNodeLimitReached, domain.ErrProvisioningConflict (another
+// instance asked at the same time) and domain.ErrProvisioningUnsupported are the refusals.
+func (s *AccountService) AddNode(ctx context.Context, actor domain.Principal) (string, error) {
+	if !actor.IsAdmin() {
+		return "", domain.ErrForbidden
+	}
+	requested, err := s.provisioner.Requested(ctx)
+	if err != nil {
+		return "", err
+	}
+	ids, err := s.nodes.GetNodesIds()
+	if err != nil {
+		return "", err
+	}
+	if len(startingNodes(requested, ids)) > 0 {
+		return "", domain.ErrNodeStarting
+	}
+	if len(requested) >= s.maxNodes {
+		return "", domain.ErrNodeLimitReached
+	}
+	id, err := s.provisioner.AddNode(ctx, len(requested))
+	if err != nil {
+		return "", err
+	}
+	log.Printf("[INFO] node %s requested by %s", id, actor.Username)
+	return id, nil
 }
 
 // ListAccounts returns every account.

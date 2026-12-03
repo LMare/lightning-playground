@@ -13,11 +13,13 @@ import (
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/port"
 	"github.com/Lmare/lightning-playground/api/internal/infra/crypto"
 	"github.com/Lmare/lightning-playground/api/internal/infra/filesystem"
+	"github.com/Lmare/lightning-playground/api/internal/infra/fixednodes"
 	lnd "github.com/Lmare/lightning-playground/api/internal/infra/grpc/lnd"
 	authhttp "github.com/Lmare/lightning-playground/api/internal/infra/http/auth"
 	"github.com/Lmare/lightning-playground/api/internal/infra/http/common"
 	lightninghttp "github.com/Lmare/lightning-playground/api/internal/infra/http/lightning"
 	"github.com/Lmare/lightning-playground/api/internal/infra/http/web"
+	"github.com/Lmare/lightning-playground/api/internal/infra/kubernetes"
 	natsbus "github.com/Lmare/lightning-playground/api/internal/infra/nats"
 	"github.com/Lmare/lightning-playground/api/internal/infra/postgres"
 	sse "github.com/Lmare/lightning-playground/api/internal/infra/sse"
@@ -44,6 +46,8 @@ type Factories struct {
 	GrpcClientFactory lnd.GrpcClientFactory
 	PasswordHasher    accountport.PasswordHasher
 	Clock             accountport.Clock
+	// NodeProvisioner adds nodes to the platform.
+	NodeProvisioner accountport.NodeProvisioner
 }
 
 type services struct {
@@ -99,12 +103,29 @@ func InitRepositories(db *sql.DB, conf *config.Config) *Repositories {
 	}
 }
 
-// InitFactories builds shared factories.
-func InitFactories() *Factories {
+// InitFactories builds shared factories. NODE_PROVISIONER picks how nodes are added; an unknown
+// value, or a Kubernetes client that cannot be built, stops the api.
+func InitFactories(cfg *config.Config) (*Factories, error) {
+	provisioner, err := initNodeProvisioner(cfg)
+	if err != nil {
+		return nil, err
+	}
 	return &Factories{
 		GrpcClientFactory: lnd.NewGrpcClientFactory(),
 		PasswordHasher:    crypto.NewBcryptHasher(passwordCost),
 		Clock:             systemClock{},
+		NodeProvisioner:   provisioner,
+	}, nil
+}
+
+func initNodeProvisioner(cfg *config.Config) (accountport.NodeProvisioner, error) {
+	switch cfg.NodeProvisioner {
+	case "":
+		return fixednodes.NewNodeProvisioner(), nil
+	case "kubernetes":
+		return kubernetes.NewInClusterNodeProvisioner(cfg.KubeNamespace, cfg.LndStatefulSet)
+	default:
+		return nil, exception.NewError("Unknown NODE_PROVISIONER "+cfg.NodeProvisioner+" (expected kubernetes or empty)", nil)
 	}
 }
 
@@ -127,9 +148,10 @@ func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Confi
 	node := lightningapp.NewNodeService(r.Node, lnd, lnd, sse.NewNodeNotifier(bus),
 		lightningapp.WithBootstrapWallet(bootstrapWallet(conf)))
 	return &services{
-		auth:       accountapp.NewAuthService(r.Account, r.Session, f.PasswordHasher, f.Clock),
-		setup:      accountapp.NewSetupService(r.Account, r.Setup, r.Session, f.PasswordHasher, f.Clock),
-		account:    accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node),
+		auth:  accountapp.NewAuthService(r.Account, r.Session, f.PasswordHasher, f.Clock),
+		setup: accountapp.NewSetupService(r.Account, r.Setup, r.Session, f.PasswordHasher, f.Clock),
+		account: accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node,
+			accountapp.WithNodeProvisioner(f.NodeProvisioner, conf.MaxLndNodes)),
 		node:       node,
 		channel:    lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus), lightningapp.WithPeerLabels(r.PeerLabel)),
 		graph:      lightningapp.NewGraphService(r.Node, lnd, lnd, lnd, r.PeerLabel),
@@ -156,7 +178,7 @@ func bootstrapWallet(conf *config.Config) lightningdomain.BootstrapWallet {
 func InitHandlers(s *services, hub *sse.Hub, conf *config.Config, readinessChecks ...common.ReadinessCheck) *handlers {
 	pages := web.NewHandler(s.node)
 	return &handlers{
-		auth: authhttp.NewHandler(s.auth, s.setup, s.account, s.nodeAccess, pages, authhttp.Config{
+		auth: authhttp.NewHandler(s.auth, s.setup, s.account, s.nodeAccess, s.node, pages, authhttp.Config{
 			CookieSecure:         conf.CookieSecure,
 			BootstrapNode:        conf.BootstrapNode,
 			SessionCheckInterval: conf.StreamSessionCheckInterval,
@@ -176,7 +198,10 @@ func InitApp(cfg *config.Config) (*App, error) {
 		return nil, exception.NewError("Failed to initialize database", err)
 	}
 	repos := InitRepositories(db, cfg)
-	factories := InitFactories()
+	factories, err := InitFactories(cfg)
+	if err != nil {
+		return nil, exception.NewError("Failed to initialize the node provisioner", err)
+	}
 	hub := sse.NewHub()
 	bus, readinessChecks, err := InitBus(cfg, hub)
 	if err != nil {

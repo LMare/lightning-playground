@@ -18,4 +18,10 @@ var (
 	ErrForbidden           = errors.New("forbidden")
 	ErrSetupDone           = errors.New("setup already done")
 	ErrInvalidSetupCode    = errors.New("invalid setup code")
+
+	// Node pool.
+	ErrProvisioningUnsupported = errors.New("the platform cannot add nodes")
+	ErrProvisioningConflict    = errors.New("another node request won the race")
+	ErrNodeLimitReached        = errors.New("node limit reached")
+	ErrNodeStarting            = errors.New("a node is still starting")
 )
