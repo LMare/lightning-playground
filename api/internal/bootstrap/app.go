@@ -113,6 +113,10 @@ func InitRepositories(db *sql.DB, conf *config.Config) *Repositories {
 // InitFactories builds shared factories. NODE_PROVISIONER picks how nodes are added; an unknown
 // value, or a Kubernetes client that cannot be built, stops the api.
 func InitFactories(cfg *config.Config) (*Factories, error) {
+	// the mails (invite, reset links) go to a fake mailbox: never outside simnet
+	if cfg.SMTPAddr != "" && cfg.LndNetwork != "simnet" {
+		return nil, exception.NewError("SMTP_ADDR is set but LND_NETWORK is "+cfg.LndNetwork+": mail is only allowed on simnet", nil)
+	}
 	provisioner, err := initNodeProvisioner(cfg)
 	if err != nil {
 		return nil, err

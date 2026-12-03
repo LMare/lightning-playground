@@ -9,10 +9,14 @@ services:
     depends_on:
       - postgres
       - nats
+      - mailpit
     restart: on-failure   # the api exits when Postgres is not ready yet (first launch)
     environment:
       POSTGRES_DSN: postgres://appuser:apppassword@postgres:5432/appdb?sslmode=disable
       NATS_URL: nats://nats:4222
+      SMTP_ADDR: mailpit:1025   # fake mailbox, simnet only (the api refuses it on another network)
+      SMTP_FROM: noreply@lightning-playground.local
+      APP_BASE_URL: http://localhost:3000   # base of the links in the mails
       COOKIE_SECURE: "false"   # served over plain HTTP
       BOOTSTRAP_WALLET_SEED: ${BOOTSTRAP_WALLET_SEED}   # simnet only, public (see .env)
     volumes:
@@ -23,6 +27,12 @@ services:
     image: nats:${NATS_TAG}
     hostname: nats
     command: ["-m", "8222"]   # core NATS on 4222, monitoring on 8222; nothing is published
+
+  mailpit:
+    image: axllent/mailpit:${MAILPIT_TAG}
+    hostname: mailpit
+    ports:
+      - "127.0.0.1:8025:8025"   # inbox on this machine only; SMTP (1025) is not published
 
   postgres:
     image: postgres:${POSTGRES_TAG}
