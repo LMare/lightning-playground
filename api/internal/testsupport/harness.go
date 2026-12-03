@@ -13,7 +13,9 @@ import (
 	"github.com/Lmare/lightning-playground/api/internal/bootstrap"
 	accountapp "github.com/Lmare/lightning-playground/api/internal/business/account/application"
 	"github.com/Lmare/lightning-playground/api/internal/business/account/domain"
+	accountport "github.com/Lmare/lightning-playground/api/internal/business/account/port"
 	"github.com/Lmare/lightning-playground/api/internal/infra/crypto"
+	"github.com/Lmare/lightning-playground/api/internal/infra/fixednodes"
 	"github.com/Lmare/lightning-playground/api/internal/infra/sse"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -40,6 +42,8 @@ type TestHarness struct {
 	Macaroons    *FakeMacaroonStore
 	PeerLabels   *FakePeerLabelRepository
 	Clock        *FakeClock // used by every account service
+	// Provisioner is the platform adding nodes; nil with WithFixedNodeProvisioner.
+	Provisioner *FakeNodeProvisioner
 
 	bootstrapNode string
 	hasher        *crypto.BcryptHasher
@@ -51,11 +55,24 @@ type TestHarness struct {
 }
 
 // HarnessOption changes the harness before the application is wired.
-type HarnessOption func(*config.Config)
+type HarnessOption func(*harnessSettings)
+
+// harnessSettings is what an option can change: the configuration and the wiring.
+type harnessSettings struct {
+	cfg *config.Config
+	// fixedNodes wires the real fixednodes adapter instead of the fake provisioner.
+	fixedNodes bool
+}
 
 // WithConfig edits the configuration of the application.
 func WithConfig(configure func(cfg *config.Config)) HarnessOption {
-	return HarnessOption(configure)
+	return func(s *harnessSettings) { configure(s.cfg) }
+}
+
+// WithFixedNodeProvisioner wires the real fixednodes adapter (docker compose): no node can be
+// added, and TestHarness.Provisioner is nil.
+func WithFixedNodeProvisioner() HarnessOption {
+	return func(s *harnessSettings) { s.fixedNodes = true }
 }
 
 // NewTestHarness initializes a harness whose setup is done: the admin exists.
@@ -76,9 +93,11 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		Version:       "1.0.0",
 		BootstrapNode: "lnd-0",
 		CookieSecure:  "auto",
+		MaxLndNodes:   8,
 	}
+	settings := &harnessSettings{cfg: cfg}
 	for _, option := range options {
-		option(cfg)
+		option(settings)
 	}
 
 	// mock repositories
@@ -105,10 +124,18 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		PeerLabel: peerLabels,
 	}
 
+	var provisioner *FakeNodeProvisioner
+	var nodeProvisioner accountport.NodeProvisioner = fixednodes.NewNodeProvisioner()
+	if !settings.fixedNodes {
+		provisioner = NewFakeNodeProvisioner()
+		nodeProvisioner = provisioner
+	}
+
 	factories := &bootstrap.Factories{
 		GrpcClientFactory: grpcClientFactoryMock,
 		PasswordHasher:    hasher,
 		Clock:             clock,
+		NodeProvisioner:   nodeProvisioner,
 	}
 
 	hub := sse.NewHub()
@@ -130,6 +157,7 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		Macaroons:     macaroons,
 		PeerLabels:    peerLabels,
 		Clock:         clock,
+		Provisioner:   provisioner,
 		bootstrapNode: cfg.BootstrapNode,
 		hasher:        hasher,
 		setup:         services.SetupService(),

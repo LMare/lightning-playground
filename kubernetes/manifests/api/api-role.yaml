@@ -1,0 +1,12 @@
+# What the api may do to the cluster: read and update the scale of the lnd StatefulSet, to add a node.
+# Nothing else (no statefulsets, no pods, no delete, no patch).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: api-lnd-scaler
+  namespace: lightning-playground
+rules:
+  - apiGroups: ["apps"]
+    resources: ["statefulsets/scale"]
+    resourceNames: ["lnd"]
+    verbs: ["get", "update"]

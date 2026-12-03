@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"time"
 
@@ -29,10 +30,20 @@ type Config struct {
 	BootstrapWalletSeed string
 	// StreamSessionCheckInterval is how often an open event stream checks its session again.
 	StreamSessionCheckInterval time.Duration
+	// NodeProvisioner picks how nodes are added: "" (fixed nodes, docker compose) or "kubernetes".
+	NodeProvisioner string
+	// MaxLndNodes is the most nodes the platform may run, the admin's own included.
+	MaxLndNodes int
+	// KubeNamespace and LndStatefulSet locate the StatefulSet scaled to add a node.
+	KubeNamespace  string
+	LndStatefulSet string
 }
 
 // defaultStreamSessionCheckInterval applies when SSE_SESSION_CHECK_INTERVAL is unset or invalid.
 const defaultStreamSessionCheckInterval = 10 * time.Second
+
+// defaultMaxLndNodes applies when MAX_LND_NODES is unset or invalid.
+const defaultMaxLndNodes = 8
 
 var (
 	cfg  *Config
@@ -62,6 +73,10 @@ func Load() *Config {
 
 			BootstrapWalletSeed:        getEnv("BOOTSTRAP_WALLET_SEED", ""),
 			StreamSessionCheckInterval: getDurationEnv("SSE_SESSION_CHECK_INTERVAL", defaultStreamSessionCheckInterval),
+			NodeProvisioner:            getEnv("NODE_PROVISIONER", ""),
+			MaxLndNodes:                getPositiveIntEnv("MAX_LND_NODES", defaultMaxLndNodes),
+			KubeNamespace:              getEnv("POD_NAMESPACE", "lightning-playground"),
+			LndStatefulSet:             getEnv("LND_STATEFULSET", "lnd"),
 		}
 	})
 
@@ -84,6 +99,20 @@ func getDurationEnv(key string, defaultVal time.Duration) time.Duration {
 	value, err := time.ParseDuration(raw)
 	if err != nil || value <= 0 {
 		log.Printf("invalid %s %q, using %s", key, raw, defaultVal)
+		return defaultVal
+	}
+	return value
+}
+
+// getPositiveIntEnv reads an integer of at least 1; anything else gives the default.
+func getPositiveIntEnv(key string, defaultVal int) int {
+	raw := getEnv(key, "")
+	if raw == "" {
+		return defaultVal
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 {
+		log.Printf("invalid %s %q, using %d", key, raw, defaultVal)
 		return defaultVal
 	}
 	return value

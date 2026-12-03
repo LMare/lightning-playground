@@ -125,7 +125,7 @@ Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le han
 | public | `/login` (GET, POST), `/setup` (GET, POST ; 404 une fois l'admin créé), `/asset/...` | aucune session |
 | tout compte connecté | `/`, `/hello`, `/node`, `/node/panel`, `/graph`, `/account`, `/api/v1/auth/logout`, `/api/v1/auth/password`, `/api/v1/lightning/nodes` (liste filtrée), `/api/v1/lightning/graph` (graphe filtré, voir ci-dessous), `/api/v1/lightning/peer-labels` (GET), `/api/v1/stream-event`, `/api/v1/version` | session (`RequireAuth`) |
 | un nœud (`id`) | `/api/v1/lightning/{nodeInfo,uri,peer,channel,channels,channel/close,balance,invoice,payment,alias,wallet/unlock,wallet/create}` | `nodeIDFromRequest` → `Viewer.CanAccess` (403) ; l'acteur est l'admin, ou l'utilisateur qui possède ce nœud |
-| admin | `/admin/users`, `/setup/node`, `/api/v1/setup/node/wallet`, `/api/v1/accounts` (GET, POST), `/api/v1/accounts/node` (PUT), `/api/v1/lightning/peer-labels` (PUT, DELETE) | `AdminOnly` (403) |
+| admin | `/admin/users`, `/setup/node`, `/api/v1/setup/node/wallet`, `/api/v1/accounts` (GET, POST), `/api/v1/accounts/node` (PUT), `/api/v1/accounts/nodes` (GET, POST), `/api/v1/lightning/peer-labels` (PUT, DELETE) | `AdminOnly` (403) |
 | ops (port 9090) | `/health`, `/ready`, `/metrics` | aucun (réseau du cluster) |
 
 Les écritures (POST, PUT, PATCH, DELETE) passent aussi par le contrôle CSRF, avant l'authentification.
@@ -202,6 +202,7 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 | `/api/v1/auth/password` | POST | `currentPassword`, `password`, `confirm` ; ferme les autres sessions du compte |
 | `/api/v1/accounts` | GET, POST | admin ; liste (JSON sans hash, ou fragment avec les formulaires) ; création (`username`, `password`, `confirm`, `nodeId`), `HX-Trigger: accounts-changed` |
 | `/api/v1/accounts/node` | PUT | admin ; `accountId`, `nodeId` (vide = retirer), `HX-Trigger: accounts-changed` |
+| `/api/v1/accounts/nodes` | GET, POST | admin ; GET : JSON `{count, max, free, starting, provisioning}` ; en htmx, c'est le poll de la page (`?starting=lnd-4`, 204, `HX-Trigger: accounts-changed` quand l'ensemble des nœuds en démarrage change). POST : ajoute un nœud (Kubernetes : scale du StatefulSet `lnd` +1) ; 202 `{nodeId, state: starting}` ; 409 (nœud en démarrage, conflit avec une autre instance, limite `MAX_LND_NODES`) ; 501 (nœuds fixes, docker compose) |
 | `/asset/...` | GET | assets statiques embarqués (JS, CSS, images) ; pas de listing de répertoire |
 | `/api/v1/lightning/nodes` | GET | liste des nœuds accessibles au compte (tous pour l'admin) avec l'état de leur wallet (`walletState`, libellé `walletLabel`) ; `?selected=` (HTMX) marque la ligne sélectionnée (`aria-current`) |
 | `/api/v1/lightning/nodeInfo?id=` | GET | état d'un nœud |

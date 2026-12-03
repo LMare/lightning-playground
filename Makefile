@@ -39,7 +39,25 @@ deploy:
 	kubectl apply -f kubernetes/manifests/namespace.yaml; \
 	while [ "$$(kubectl get ns lightning-playground -o jsonpath='{.status.phase}')" != "Active" ]; do sleep 1; done; \
 	kubectl apply -R -f kubernetes/manifests; \
-	kubectl config set-context --current --namespace=lightning-playground
+	kubectl config set-context --current --namespace=lightning-playground; \
+	$(MAKE) ensure-lnd-nodes
+
+# The lnd StatefulSet has no "replicas" in its manifest, so a deploy does not set the count. This
+# target brings it to max(LND_MIN_NODES, current replicas, highest lnd-data-lnd-N volume + 1) and
+# never lowers it: the nodes added from the app, and the ones of a scale to 0, come back.
+LND_MIN_NODES ?= 4
+ensure-lnd-nodes:
+	@NS=lightning-playground; \
+	CURRENT=$$(kubectl get sts lnd -n $$NS -o jsonpath='{.spec.replicas}') || exit 1; \
+	CURRENT=$${CURRENT:-0}; \
+	TARGET=$$(kubectl get pvc -n $$NS -o name | sed -n 's|.*/lnd-data-lnd-\([0-9][0-9]*\)$$|\1|p' \
+		| awk -v min=$(LND_MIN_NODES) -v cur=$$CURRENT 'BEGIN{t=(min>cur)?min:cur} {if ($$1+1>t) t=$$1+1} END{print t}'); \
+	if [ "$$TARGET" -gt "$$CURRENT" ]; then \
+		echo "Scaling lnd from $$CURRENT to $$TARGET nodes"; \
+		kubectl scale sts lnd -n $$NS --replicas=$$TARGET; \
+	else \
+		echo "lnd keeps its $$CURRENT nodes"; \
+	fi
 
 
 bake-all:
@@ -74,6 +92,10 @@ check-deps:
 	docker buildx version >/dev/null 2>&1 || { echo "docker buildx is missing"; exit 1; } && \
 	helm version >/dev/null 2>&1 || { echo "helm is missing"; exit 1; } && \
 	echo "All dependencies are installed."
+	@# only a warning: see "raise the inotify limits" in the README
+	@if [ -r /proc/sys/fs/inotify/max_user_instances ] && [ "$$(cat /proc/sys/fs/inotify/max_user_instances)" -lt 512 ]; then \
+		echo "WARNING: fs.inotify.max_user_instances is $$(cat /proc/sys/fs/inotify/max_user_instances) (below 512): lnd sidecars can wait in retry. See the README."; \
+	fi
 
 # Increment the version number in all relevant files or set it to a specific value if provided
 bump-version:
@@ -106,4 +128,4 @@ deploy-postgres:
 
 
 
-.PHONY: load-images create-cluster delete-cluster deploy add-in-hosts all check-deps bake-all bake-app bump-version refresh-new-version deploy-monitoring-stack deploy-postgres
+.PHONY: load-images create-cluster delete-cluster deploy ensure-lnd-nodesadd-in-hosts all check-deps bake-all bake-app bump-version refresh-new-version deploy-monitoring-stack deploy-postgres

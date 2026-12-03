@@ -48,6 +48,15 @@ make check-deps
 
 The application can be launch with `docker compose` or `Kubernetes (kind)` 
 
+**Kubernetes (kind): raise the inotify limits of the host.** Every lnd pod runs sidecars that watch files, and kind shares the limits of your machine. With the default `fs.inotify.max_user_instances=128`, pods that start together can run out of inotify instances and their sidecar waits (it retries with a growing delay and logs `Retry ... too many open files`). `make check-deps` prints a warning when the limit is below 512. Set it once and keep it across reboots:
+```bash
+sudo tee /etc/sysctl.d/99-lightning-playground.conf <<'EOF'
+fs.inotify.max_user_instances=512
+fs.inotify.max_user_watches=524288
+EOF
+sudo sysctl --system
+```
+
 
 ## Lauch the app
 
@@ -209,10 +218,18 @@ kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 6
      The balance is refreshed when a node is selected, after a channel is opened or closed, or with the ↻ button. The wallet must be unlocked.
   7. Look at the "Channel graph" page to see the nodes you can access and the channels between them, with their capacity, state and, where you can see them, the balance on each side: a payment can only follow channels whose sending side holds enough balance. A user sees the balances of their own node's channels only.
 
-### Adding lnd node (increase de replicas number)
+### Adding an lnd node
+On Kubernetes the admin adds a node from the "Users" page ("Add a node"): the api scales the `lnd` StatefulSet by one, up to `MAX_LND_NODES` (default 8, set in `kubernetes/manifests/api/api-deployment.yaml`, the admin's node included). The new node (`lnd-4`, ...) is "starting" until its certificate reaches the api, about a minute; the page updates by itself. It can then be given to a user, who creates its wallet at first login. A node whose wallet was created by a former owner is listed apart ("Has a wallet"), it holds their funds.
+
+With docker compose the nodes are fixed (`lnd-0`, `lnd-1`): the page says so and no node can be added.
+
+By hand, on Kubernetes:
 ```bash
 kubectl scale statefulset lnd --replicas=5
 ```
+**Never scale `lnd` down:** the highest ordinal, the newest user's node, is removed first. The manifest has no `replicas`, so `make deploy` and `make refresh-new-version` keep the current count; they run `make ensure-lnd-nodes`, which only scales up, to the highest of `LND_MIN_NODES` (default 4), the current count and the number of `lnd-data-lnd-N` volumes. A scale to 0 (see the LND upgrade) is therefore undone by the next deploy, with every node and its data.
+
+**Upgrading an existing cluster (one time):** a StatefulSet previously applied with `replicas: 4` keeps that field in its last applied configuration, and the first `kubectl apply` would scale back to 4. Before the first deploy with this version, remove it: `kubectl apply edit-last-applied statefulset/lnd -n lightning-playground` and delete the `replicas` line (or start from a fresh environment). If you miss it, `make ensure-lnd-nodes` scales back up from the volumes and nothing is lost.
 
 ## Regenerate the bootstrap seed
 To replace the public seed of the repository with your own (still simnet only), generate a seed and its first address with a throwaway btcd and LND, on an isolated Docker network, from the repository root:

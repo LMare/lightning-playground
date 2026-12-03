@@ -7,7 +7,8 @@ metadata:
   namespace : lightning-playground
 spec:
   serviceName: lnd-headless
-  replicas: 4
+  # No "replicas": the count belongs to the cluster (the Users page of the api adds nodes, and
+  # `make ensure-lnd-nodes` restores the minimum), so a redeploy never scales it down.
   selector:
     matchLabels:
       app: lnd

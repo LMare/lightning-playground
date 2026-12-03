@@ -79,7 +79,7 @@
 | **Interface** | Servie par l'API (port 8080, publié en 3000) | Servie par l'API, exposée par `app-ingress` (pas de service frontend) |
 | **API** | Single container | Deployment with sidecar (2 containers, 2 replicas) |
 | **BTCD** | Service | StatefulSet + PVC (persistent blockchain) |
-| **LND** | 2 services | StatefulSet with 4 replicas (lnd-0, 1, 2, 3) |
+| **LND** | 2 services | StatefulSet without a fixed replica count (4 at first, then `make ensure-lnd-nodes` and the Users page of the api only scale up) |
 | **NATS** | Service `nats` (hors compose, rien publié) | Deployment (1 pod, sans volume) + Service `nats` (ClusterIP) |
 | **Réseau** | Docker bridge | Service DNS (lnd-0.lnd-headless.svc.cluster.local) |
 | **Volumes** | Named volumes | PersistentVolumeClaim (PVC) |
@@ -107,7 +107,8 @@ replicas: 1
 ```yaml
 # BTCD & LND - identité stable, persistence
 kind: StatefulSet
-replicas: 4  # lnd-0, lnd-1, lnd-2, lnd-3
+# lnd : pas de `replicas` dans le manifeste (le nombre appartient au cluster) ;
+# `make ensure-lnd-nodes` le monte au moins à 4, la page Users de l'api ajoute des nœuds (Role api-lnd-scaler)
 ```
 
 **Usage** : Services avec état persistent (blockchain, wallets, channels)
@@ -362,7 +363,7 @@ replicas: 1  # Un seul serveur NATS, sans clustering : une panne de NATS rend le
 strategy: Recreate  # pas de rollout en parallèle : deux serveurs non groupés ne se voient pas
 
 # lnd-statefulset.yaml
-replicas: 4  # Peut scaler
+# pas de `replicas` : voir `make ensure-lnd-nodes` (ne fait que monter)
 # - lnd-0, lnd-1, lnd-2, lnd-3 = nœuds Lightning
 # (Watchtower sera ajoutée plus tard)
 ```

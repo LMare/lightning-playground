@@ -19,7 +19,10 @@
 					<select id="node-of-{{.ID}}" name="nodeId" class="border px-2 py-1 rounded">
 						<option value="">No node</option>
 						{{if .NodeID}}<option value="{{.NodeID}}" selected>{{.NodeID}}</option>{{end}}
-						{{range $.FreeNodes}}<option value="{{.}}">{{.}}</option>{{end}}
+						{{range $.FreshNodes}}<option value="{{.}}">{{.}}</option>{{end}}
+						{{if $.UsedNodes}}<optgroup label="Has a wallet (former owner's funds)">
+							{{range $.UsedNodes}}<option value="{{.}}">{{.}}</option>{{end}}
+						</optgroup>{{end}}
 					</select>
 					<button type="submit" class="border border-gray-300 p-1 rounded text-sm">Save</button>
 				</form>
@@ -29,6 +32,21 @@
 		{{end}}
 	</tbody>
 </table>
+
+<h3 id="nodes-title" class="text-lg font-semibold mt-4 mb-2">Nodes</h3>
+<section id="node-pool" aria-labelledby="nodes-title" class="flex flex-col gap-2">
+	<p>{{.Pool.Count}} of {{.Pool.Max}} nodes</p>
+	{{if .Pool.Starting}}
+	<p role="status" hx-get="/api/v1/accounts/nodes?starting={{urlquery .Pool.StartingQuery}}" hx-trigger="every 5s" hx-swap="none">
+		Starting: {{range $i, $id := .Pool.Starting}}{{if $i}}, {{end}}{{$id}}{{end}}
+	</p>
+	{{end}}
+	{{if .Pool.Add}}
+	<button type="button" class="self-start border border-gray-300 p-1 rounded text-sm" hx-post="/api/v1/accounts/nodes" hx-swap="none" hx-disabled-elt="this">Add a node</button>
+	{{else}}
+	<p>{{.Pool.Reason}}</p>
+	{{end}}
+</section>
 
 <h3 id="create-user-title" class="text-lg font-semibold mt-4 mb-2">New user</h3>
 <form aria-labelledby="create-user-title" class="flex flex-col gap-2" hx-post="/api/v1/accounts" hx-swap="none">
@@ -41,7 +59,10 @@
 	<label for="new-user-node">Node</label>
 	<select id="new-user-node" name="nodeId" class="border px-2 py-1 rounded">
 		<option value="">No node</option>
-		{{range .FreeNodes}}<option value="{{.}}">{{.}}</option>{{end}}
+		{{range .FreshNodes}}<option value="{{.}}">{{.}}</option>{{end}}
+		{{if .UsedNodes}}<optgroup label="Has a wallet (former owner's funds)">
+			{{range .UsedNodes}}<option value="{{.}}">{{.}}</option>{{end}}
+		</optgroup>{{end}}
 	</select>
 	<button type="submit" class="self-end border border-gray-300 p-1 rounded text-sm">Create user</button>
 </form>

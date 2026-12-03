@@ -106,6 +106,8 @@ func initAppRouter(handlers *handlers, m *metrics) *router {
 	router.addAPI("/accounts", http.MethodGet, admin(handlers.auth.HandleListAccounts))
 	router.addAPI("/accounts", http.MethodPost, admin(handlers.auth.HandleCreateAccount))
 	router.addAPI("/accounts/node", http.MethodPut, admin(handlers.auth.HandleAssignNode))
+	router.addAPI("/accounts/nodes", http.MethodGet, admin(handlers.auth.HandleNodePool))
+	router.addAPI("/accounts/nodes", http.MethodPost, admin(handlers.auth.HandleAddNode))
 
 	router.addAPI("/setup/node/wallet", http.MethodPost, admin(handlers.lightning.HandleRestoreBootstrapWallet))
 

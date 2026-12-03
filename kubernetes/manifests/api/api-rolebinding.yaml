@@ -1,0 +1,13 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: api-lnd-scaler-binding
+  namespace: lightning-playground
+subjects:
+  - kind: ServiceAccount
+    name: api-service-account
+    namespace: lightning-playground
+roleRef:
+  kind: Role
+  name: api-lnd-scaler
+  apiGroup: rbac.authorization.k8s.io
