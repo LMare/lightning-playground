@@ -112,7 +112,7 @@ func TestAccounts_List(t *testing.T) {
 		name, _ := a["username"].(string)
 		byName[name] = a
 		for key := range a {
-			assert.Contains(t, []string{"id", "username", "role", "nodeId"}, key)
+			assert.Contains(t, []string{"id", "username", "role", "nodeId", "email"}, key)
 		}
 	}
 	require.Len(t, byName, 3)
