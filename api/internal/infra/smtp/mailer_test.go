@@ -161,7 +161,7 @@ func TestMailer_SendsAPlainTextMail(t *testing.T) {
 	mediaType, params, err := mime.ParseMediaType(m.msg.Header.Get("Content-Type"))
 	require.NoError(t, err)
 	assert.Equal(t, "text/plain", mediaType)
-	assert.EqualFold(t, "utf-8", params["charset"])
+	assert.True(t, strings.EqualFold("utf-8", params["charset"]), "charset is utf-8, got %q", params["charset"])
 	assert.Equal(t, strings.TrimSpace(body), strings.TrimSpace(m.body))
 }
 
