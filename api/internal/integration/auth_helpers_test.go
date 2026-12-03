@@ -293,6 +293,7 @@ func apiRoutes() []appRoute {
 		{http.MethodGet, streamPath, nil},
 		{http.MethodPost, logoutPath, url.Values{}},
 		{http.MethodPost, passwordPath, url.Values{"currentPassword": {testsupport.AdminPassword}, "password": {userPassword}, "confirm": {userPassword}}},
+		{http.MethodPost, emailPath, url.Values{"currentPassword": {testsupport.AdminPassword}, "email": {"mallory@example.test"}}},
 		{http.MethodGet, accountsPath, nil},
 		{http.MethodPost, accountsPath, url.Values{"username": {"mallory"}, "password": {userPassword}, "confirm": {userPassword}, "nodeId": {""}}},
 		{http.MethodPut, assignPath, url.Values{"accountId": {"any"}, "nodeId": {"lnd-1"}}},
