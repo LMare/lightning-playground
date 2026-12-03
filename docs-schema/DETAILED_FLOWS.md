@@ -327,3 +327,28 @@ Max capacity: Always = 1.000 BTC
         → Honest party gets all funds
 
 ```
+
+---
+
+## 7. Accès d'un compte à son nœud
+
+```
+1. PREMIER LANCEMENT (une seule fois)
+   api (log) : "SETUP REQUIRED: ... code XXXX-XXXX-..."
+   /setup  → code + nom + mot de passe de l'admin  → admin créé, possède BOOTSTRAP_NODE (lnd-0)
+   /setup/node → restauration du wallet de lnd-0 depuis la seed publique (les récompenses minées lui reviennent)
+
+2. CONNEXION
+   POST /login → cookie lp_auth (session de 7 jours, 12 h d'inactivité) ; le nouveau lp_sid isole les notifications
+
+3. APPEL SUR UN NŒUD
+   requête (cookie lp_auth) → CSRF → session relue → acteur = UserActor(compte, nœud du compte)
+     nœud autre que le sien → 403, aucune connexion LND
+     nœud à lui → macaroon réduit (baké une fois, puis gardé en base) → LND
+     l'admin → admin.macaroon
+
+4. CHANGEMENT DE NŒUD PAR L'ADMIN
+   PUT /api/v1/accounts/node → le compte pointe un autre nœud
+   → ancien credential supprimé en base, clé racine supprimée sur l'ancien nœud (macaroon révoqué)
+   → la prochaine requête bake un macaroon sur le nouveau nœud
+```

@@ -118,6 +118,33 @@ Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le han
 - Changement de mot de passe : les sessions sont fermées avant l'écriture du nouveau mot de passe, puis à nouveau après.
 - Les requêtes vers LND de l'admin, et le travail sans acteur (système), utilisent `admin.macaroon` ; celles d'un utilisateur utilisent son macaroon réduit (voir « Macaroons des utilisateurs »).
 
+### Tableau des autorisations
+
+| Accès | Routes | Contrôle |
+|-------|--------|----------|
+| public | `/login` (GET, POST), `/setup` (GET, POST ; 404 une fois l'admin créé), `/asset/...` | aucune session |
+| tout compte connecté | `/`, `/hello`, `/node`, `/node/panel`, `/account`, `/api/v1/auth/logout`, `/api/v1/auth/password`, `/api/v1/lightning/nodes` (liste filtrée), `/api/v1/lightning/peer-labels` (GET), `/api/v1/stream-event`, `/api/v1/version` | session (`RequireAuth`) |
+| un nœud (`id`) | `/api/v1/lightning/{nodeInfo,uri,peer,channel,channels,channel/close,balance,invoice,payment,alias,wallet/unlock,wallet/create}` | `nodeIDFromRequest` → `Viewer.CanAccess` (403) ; l'acteur est l'admin, ou l'utilisateur qui possède ce nœud |
+| admin | `/admin/users`, `/setup/node`, `/api/v1/setup/node/wallet`, `/api/v1/accounts` (GET, POST), `/api/v1/accounts/node` (PUT), `/api/v1/lightning/peer-labels` (PUT, DELETE) | `AdminOnly` (403) |
+| ops (port 9090) | `/health`, `/ready`, `/metrics` | aucun (réseau du cluster) |
+
+Les écritures (POST, PUT, PATCH, DELETE) passent aussi par le contrôle CSRF, avant l'authentification.
+
+## Exemple de flux : connexion puis accès à un nœud
+```
+POST /login                                    (username, password dans le corps)
+  → auth.Handler.HandleLogin → AuthService.Login
+      compte inconnu ou mot de passe faux → 401 "Invalid username or password." (journalisé sans le mot de passe)
+  ← 303 / ; jeton de session dans le cookie lp_auth ; RotateSession (nouveau lp_sid)
+
+GET /api/v1/lightning/balance?id=lnd-1         (cookie lp_auth)
+  → RequireAuth : AuthService.Authenticate (session valide, compte relu depuis Postgres)
+  → withActor : UserActor(compte, nœud du compte)
+  → lightning.HandleGetBalance → nodeIDFromRequest : Viewer.CanAccess(lnd-1) faux → 403
+  → NodeService.GetBalance → grpc/lnd.Gateway.open : acteur utilisateur, nœud possédé → macaroon réduit
+      (MacaroonStore.Reserve, bake avec l'admin si absent) ; jamais admin.macaroon
+```
+
 ## Macaroons des utilisateurs
 
 L'api est le seul client de LND : un utilisateur ne voit et ne télécharge jamais de macaroon. Le macaroon réduit protège contre une erreur d'autorisation de l'api (le nœud d'un autre refuse ce macaroon, et les RPC hors permissions sont refusées), pas contre une api compromise.

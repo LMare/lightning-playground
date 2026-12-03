@@ -148,8 +148,8 @@ The wallet can be unlocked from the app: click the 🔓 button of a locked node 
 After each up of the lnd containers, the wallet must be unlock
 ```bash
 # Docker compose
-docker exec -it lightning-playground-lnd1-1 lncli --network=simnet unlock
-docker exec -it lightning-playground-lnd2-1 lncli --network=simnet unlock
+docker exec -it lightning-playground-lnd-0-1 lncli --network=simnet unlock
+docker exec -it lightning-playground-lnd-1-1 lncli --network=simnet unlock
 # Kubernetes
 kubectl exec -it lnd-0 -n lightning-playground -- lncli --network=simnet unlock
 kubectl exec -it lnd-1 -n lightning-playground -- lncli --network=simnet unlock
@@ -185,7 +185,7 @@ docker stop lightning-playground-control-plane
 
 
 Steps :
- 1. Connect a peer with the URI of another node: "Connect peer" button next to the channel list.
+ 1. Connect a peer with the URI of another node: "Connect peer" button next to the channel list. The admin can give a name to a peer ("Label a peer" button): the name is shown in the channel list instead of the shortened key, and suggested in the peer fields.
  2. Create channels with a peer: "New channel" button next to the channel list.
     After creating the channel to pass it in `active` state, generate some blocs with :
 ```bash
