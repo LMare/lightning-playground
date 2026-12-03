@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -44,6 +46,56 @@ type PasswordResetService struct {
 	sessions port.SessionRepository
 	hasher   port.PasswordHasher
 	clock    port.Clock
+	// mailer is nil when mail is disabled.
+	mailer  port.Mailer
+	baseURL string
+}
+
+// WithMailer lets the service mail reset links, built on baseURL. It returns the receiver.
+func (s *PasswordResetService) WithMailer(mailer port.Mailer, baseURL string) *PasswordResetService {
+	s.mailer = mailer
+	s.baseURL = baseURL
+	return s
+}
+
+// RequestReset mails a reset link to the account that owns the email. It never tells the caller
+// whether the address is known: a malformed or unknown address, a missing mailer and a mail failure
+// are only logged (without the address or the link) and return nil.
+func (s *PasswordResetService) RequestReset(ctx context.Context, rawEmail string) error {
+	if s.mailer == nil {
+		log.Printf("[WARN] password reset requested but mail is disabled")
+		return nil
+	}
+	email, err := domain.ParseEmail(rawEmail)
+	if err != nil {
+		log.Printf("[WARN] password reset requested with an invalid email")
+		return nil
+	}
+	account, err := s.accounts.FindByEmail(ctx, email)
+	if errors.Is(err, domain.ErrAccountNotFound) {
+		log.Printf("[WARN] password reset requested for an unknown email")
+		return nil
+	}
+	if err != nil {
+		log.Printf("[WARN] password reset: cannot look the email up: %v", err)
+		return nil
+	}
+	token, err := issueToken(ctx, s.tokens, s.clock, account.ID, domain.TokenReset, domain.ResetTTL)
+	if err != nil {
+		log.Printf("[WARN] password reset: cannot store the link: %v", err)
+		return nil
+	}
+	err = s.mailer.Send(ctx, port.Message{
+		To:      string(account.Email),
+		Subject: "Reset your Lightning Playground password",
+		Body: "A password reset was requested for your Lightning Playground account.\n\n" +
+			"Open this link within an hour to choose a new password:\n" + setPasswordLink(s.baseURL, token) +
+			"\n\nIf you did not ask for it, ignore this message.\n",
+	})
+	if err != nil {
+		log.Printf("[WARN] password reset: the mail was not sent")
+	}
+	return nil
 }
 
 // NewPasswordResetService builds the use cases of the one-time links.

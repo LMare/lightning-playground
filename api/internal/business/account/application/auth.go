@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/Lmare/lightning-playground/api/internal/business/account/domain"
@@ -130,6 +131,29 @@ func (s *AuthService) CheckSession(ctx context.Context, token string) error {
 // Logout ends the session of the token.
 func (s *AuthService) Logout(ctx context.Context, token string) error {
 	return s.sessions.Delete(ctx, hashSecret(token))
+}
+
+// ChangeEmail sets the email of the account, or clears it when rawEmail is blank. A wrong current
+// password is domain.ErrInvalidCredentials; an address used by another account is
+// domain.ErrEmailTaken. Sessions are kept.
+func (s *AuthService) ChangeEmail(ctx context.Context, accountID, currentPassword, rawEmail string) error {
+	account, err := s.accounts.FindByID(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if !s.passwordMatches(account.PasswordHash, currentPassword) {
+		return domain.ErrInvalidCredentials
+	}
+	var email domain.Email
+	if strings.TrimSpace(rawEmail) != "" {
+		if email, err = domain.ParseEmail(rawEmail); err != nil {
+			return err
+		}
+	}
+	if email == account.Email {
+		return nil
+	}
+	return s.accounts.UpdateEmail(ctx, accountID, email)
 }
 
 // ChangePassword replaces the password of the account, ends every one of its sessions and returns

@@ -163,11 +163,15 @@ func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Confi
 	if f.Mailer != nil {
 		accountOptions = append(accountOptions, accountapp.WithMailer(f.Mailer, r.Token, conf.AppBaseURL))
 	}
+	resets := accountapp.NewPasswordResetService(r.Account, r.Token, r.Session, f.PasswordHasher, f.Clock)
+	if f.Mailer != nil {
+		resets.WithMailer(f.Mailer, conf.AppBaseURL)
+	}
 	return &services{
 		auth:       accountapp.NewAuthService(r.Account, r.Session, f.PasswordHasher, f.Clock),
 		setup:      accountapp.NewSetupService(r.Account, r.Setup, r.Session, f.PasswordHasher, f.Clock),
 		account:    accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node, accountOptions...),
-		resets:     accountapp.NewPasswordResetService(r.Account, r.Token, r.Session, f.PasswordHasher, f.Clock),
+		resets:     resets,
 		node:       node,
 		channel:    lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus), lightningapp.WithPeerLabels(r.PeerLabel)),
 		graph:      lightningapp.NewGraphService(r.Node, lnd, lnd, lnd, r.PeerLabel),

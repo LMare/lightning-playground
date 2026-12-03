@@ -22,6 +22,9 @@ type Pages interface {
 	// RenderSetPassword shows the form of a one-time link; without a token it only shows the reason
 	// of a refusal.
 	RenderSetPassword(w http.ResponseWriter, status int, token, message string)
+	// RenderForgot shows the form asking for a reset link; sent adds the notice that follows a
+	// request, the same whatever the address.
+	RenderForgot(w http.ResponseWriter, sent bool)
 }
 
 // NodeAccess withdraws the access an account was given to its node. It belongs to the lightning
@@ -238,6 +241,43 @@ func (h *Handler) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	common.OkNoContent(w)
+}
+
+// HandleChangeEmail sets, replaces or clears the email of the signed-in account, which needs the
+// current password. Only the principal is changed; the fields are only read from the POST body and
+// neither the password nor the address is logged.
+func (h *Handler) HandleChangeEmail(w http.ResponseWriter, r *http.Request) {
+	principal, _ := common.PrincipalFrom(r.Context())
+	err := h.auth.ChangeEmail(r.Context(), principal.AccountID, r.PostFormValue("currentPassword"), r.PostFormValue("email"))
+	if err != nil {
+		if errors.Is(err, domain.ErrEmailTaken) && !common.IsHTMX(r) {
+			common.LogException(err)
+			w.Header().Add("Vary", "HX-Request")
+			http.Error(w, "This email is already used by another account.", http.StatusConflict)
+			return
+		}
+		failAction(w, r, "Unable to change the email.", err)
+		return
+	}
+	if common.IsHTMX(r) {
+		common.HTMXMessageOk(w, "Email saved.")
+		return
+	}
+	common.OkNoContent(w)
+}
+
+// HandleForgotPage shows the form asking for a reset link.
+func (h *Handler) HandleForgotPage(w http.ResponseWriter, r *http.Request) {
+	h.pages.RenderForgot(w, false)
+}
+
+// HandleForgot asks for a reset link. The answer is the same whatever happens (known address or
+// not, mail sent or not), so that it cannot be used to find out which addresses have an account.
+func (h *Handler) HandleForgot(w http.ResponseWriter, r *http.Request) {
+	if err := h.resets.RequestReset(r.Context(), r.PostFormValue("email")); err != nil {
+		common.LogException(err)
+	}
+	h.pages.RenderForgot(w, true)
 }
 
 // HandleListAccounts shows the accounts, with the forms to create one and to assign the nodes.
