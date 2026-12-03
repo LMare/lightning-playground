@@ -41,6 +41,8 @@ type NodeSummary struct {
 
 // NodeInfo is the detailed state of a node.
 type NodeInfo struct {
+	// PubKey is the identity of the node; empty when LND gave none usable.
+	PubKey              PeerPubKey
 	Alias               string
 	Color               string
 	NumPendingChannels  uint32

@@ -1,0 +1,50 @@
+{{if .NoNode}}<p class="rounded-box border border-dashed border-gray-300 p-6 text-center text-gray-600">No node assigned. Ask an administrator to give you a node, then the graph shows here.</p>
+{{else}}{{if .Unread}}<p role="status" class="text-sm text-gray-700">Not read (locked, starting or unreachable): {{range $i, $id := .Unread}}{{if $i}}, {{end}}{{$id}}{{end}}. What these nodes know, and their balances, are missing.</p>
+{{end}}{{if .Nodes}}<svg id="channel-graph-svg" role="img" aria-labelledby="channel-graph-title channel-graph-desc" viewBox="{{.ViewBox}}" class="w-full h-auto max-w-3xl mx-auto" font-family="sans-serif">
+	<title id="channel-graph-title">Lightning channel graph</title>
+	<desc id="channel-graph-desc">{{.Summary}}</desc>
+	{{range .Channels}}<g data-channel-point="{{.Point}}" data-status="{{.Status}}">
+		<title>{{.Tooltip}}</title>
+		{{$c := .}}{{range .Segments}}<line data-channel-point="{{$c.Point}}" data-status="{{$c.Status}}" x1="{{.X1}}" y1="{{.Y1}}" x2="{{.X2}}" y2="{{.Y2}}" stroke="{{.Stroke}}" stroke-width="{{$c.Width}}" stroke-dasharray="{{$c.Dash}}"></line>
+		{{end}}</g>
+	{{end}}{{range .Nodes}}<g data-pubkey="{{.PubKey}}"{{if .Self}} data-self="true"{{end}}>
+		<title>{{.Tooltip}}</title>
+		<circle cx="{{.X}}" cy="{{.Y}}" r="22" fill="{{.Fill}}" stroke="#111827" stroke-width="{{if .Self}}5{{else}}1{{end}}"></circle>
+		<text x="{{.X}}" y="{{.LabelY}}" text-anchor="middle" font-size="13" fill="currentColor">{{.Name}}</text>
+		{{if .Self}}<text x="{{.X}}" y="{{.NoteY}}" text-anchor="middle" font-size="11" fill="currentColor">your node</text>{{end}}
+	</g>
+	{{end}}{{range .Legend}}<line x1="{{.X1}}" y1="{{.Y}}" x2="{{.X2}}" y2="{{.Y}}" stroke="#6b7280" stroke-width="4" stroke-dasharray="{{.Dash}}"></line>
+	<text x="{{.TextX}}" y="{{.TextY}}" font-size="12" fill="currentColor">{{.Label}}</text>
+	{{end}}<text x="20" y="{{.LegendNote1Y}}" font-size="11" fill="currentColor">{{.LegendNote1}}</text>
+	<text x="20" y="{{.LegendNote2Y}}" font-size="11" fill="currentColor">{{.LegendNote2}}</text>
+</svg>
+<div class="overflow-x-auto mt-4">
+	<table class="table table-zebra table-sm">
+		<caption class="text-left font-semibold mb-1">Channels of the graph (capacity and balances in sats)</caption>
+		<thead>
+			<tr>
+				<th scope="col">Node 1</th>
+				<th scope="col">Node 2</th>
+				<th scope="col">Capacity</th>
+				<th scope="col">Balance node 1</th>
+				<th scope="col">Balance node 2</th>
+				<th scope="col">State</th>
+			</tr>
+		</thead>
+		<tbody>{{range .Channels}}
+			<tr data-channel-point="{{.Point}}" data-status="{{.Status}}">
+				<th scope="row" title="{{.Node1Key}}">{{.Node1Name}}</th>
+				<th scope="row" title="{{.Node2Key}}">{{.Node2Name}}</th>
+				<td>{{.Capacity}}</td>
+				{{if .BalanceKnown}}<td>{{.Balance1}}</td>
+				<td>{{.Balance2}}</td>{{else}}<td>unknown</td>
+				<td>unknown</td>{{end}}
+				<td>{{.StatusLabel}}</td>
+			</tr>
+		{{else}}
+			<tr><td colspan="6">No channel</td></tr>
+		{{end}}</tbody>
+	</table>
+</div>
+{{else}}<p class="rounded-box border border-dashed border-gray-300 p-6 text-center text-gray-600">No graph to draw: no node could be read yet.</p>
+{{end}}{{end}}

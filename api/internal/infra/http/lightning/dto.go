@@ -211,3 +211,58 @@ func toPeerLabelDTOs(labels []domain.PeerLabel) []peerLabelDTO {
 	}
 	return dtos
 }
+
+type graphNodeDTO struct {
+	PubKey string `json:"pubKey"`
+	Alias  string `json:"alias"`
+	Color  string `json:"color"`
+	Label  string `json:"label"`
+	NodeID string `json:"nodeId,omitempty"`
+	Self   bool   `json:"self"`
+}
+
+type graphChannelDTO struct {
+	ChannelPoint string `json:"channelPoint"`
+	Node1        string `json:"node1"`
+	Node2        string `json:"node2"`
+	CapacitySat  int64  `json:"capacitySat"`
+	Status       string `json:"status"`
+	// the balances are pointers: an unknown one is absent, a known 0 is shown
+	Balance1Sat *int64 `json:"balance1Sat,omitempty"`
+	Balance2Sat *int64 `json:"balance2Sat,omitempty"`
+}
+
+type channelGraphDTO struct {
+	Nodes       []graphNodeDTO    `json:"nodes"`
+	Channels    []graphChannelDTO `json:"channels"`
+	UnreadNodes []string          `json:"unreadNodes"`
+}
+
+func toChannelGraphDTO(g domain.ChannelGraph) channelGraphDTO {
+	self := make(map[domain.PeerPubKey]bool, len(g.Self))
+	for _, key := range g.Self {
+		self[key] = true
+	}
+	dto := channelGraphDTO{
+		Nodes:       make([]graphNodeDTO, 0, len(g.Nodes)),
+		Channels:    make([]graphChannelDTO, 0, len(g.Channels)),
+		UnreadNodes: make([]string, 0, len(g.Unread)),
+	}
+	for _, n := range g.Nodes {
+		dto.Nodes = append(dto.Nodes, graphNodeDTO{PubKey: string(n.PubKey), Alias: n.Alias, Color: n.Color,
+			Label: n.Label, NodeID: n.NodeID.String(), Self: self[n.PubKey]})
+	}
+	for _, c := range g.Channels {
+		channel := graphChannelDTO{ChannelPoint: c.Point.String(), Node1: string(c.Node1), Node2: string(c.Node2),
+			CapacitySat: c.CapacitySat, Status: string(c.Status)}
+		if c.BalanceKnown {
+			one, two := c.Balance1Sat, c.Balance2Sat
+			channel.Balance1Sat, channel.Balance2Sat = &one, &two
+		}
+		dto.Channels = append(dto.Channels, channel)
+	}
+	for _, id := range g.Unread {
+		dto.UnreadNodes = append(dto.UnreadNodes, id.String())
+	}
+	return dto
+}

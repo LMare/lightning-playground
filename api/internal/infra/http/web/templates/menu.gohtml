@@ -12,6 +12,13 @@
 			hx-push-url="true">
 			⚡️ Lightning Node
 		</a>
+	</li>
+	<li>
+		<a class="flex items-center gap-2{{if eq .ActivePage "graph"}} active{{end}}"
+			hx-get="/graph"
+			hx-push-url="true">
+			🕸️ Channel graph
+		</a>
 	</li>{{with .User}}{{if .IsAdmin}}
 	<li>
 		<a class="flex items-center gap-2{{if eq $.ActivePage "users"}} active{{end}}"

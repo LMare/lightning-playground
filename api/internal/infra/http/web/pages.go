@@ -26,6 +26,11 @@ func (h *Handler) HandleNodePage(w http.ResponseWriter, r *http.Request) {
 	RenderPage(w, r, Page{Title: "Node", ActivePage: PageNode}, templates, "nodePage.gohtml", nil)
 }
 
+// HandleGraphPage renders the channel graph page; the graph itself is a fragment it loads.
+func (h *Handler) HandleGraphPage(w http.ResponseWriter, r *http.Request) {
+	RenderPage(w, r, Page{Title: "Channel graph", ActivePage: PageGraph}, templates, "graphPage.gohtml", nil)
+}
+
 // HandleAccountPage renders the page of the signed-in account (password change).
 func (h *Handler) HandleAccountPage(w http.ResponseWriter, r *http.Request) {
 	RenderPage(w, r, Page{Title: "Account", ActivePage: PageAccount}, templates, "accountPage.gohtml", nil)

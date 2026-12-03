@@ -1,0 +1,13 @@
+<section aria-labelledby="graph-title" class="mx-auto my-6 w-full max-w-7xl bg-base-100 p-4 rounded-box shadow-md">
+	<div class="flex items-center justify-between gap-2 mb-2">
+		<h2 id="graph-title" class="text-xl font-semibold"><span aria-hidden="true">🕸️</span> Channel graph</h2>
+		<button type="button" id="graph-refresh" class="border border-gray-300 p-1 rounded text-sm">Refresh</button>
+	</div>
+	<p class="text-sm text-gray-600 mb-2">A payment follows channels whose sending side holds enough balance. Balances are private to the two ends of a channel: you see those of the nodes you can access.</p>
+	<div id="channel-graph"
+		hx-get="/api/v1/lightning/graph"
+		hx-trigger="load, every 30s, node-state-changed from:body, click from:#graph-refresh"
+		hx-swap="innerHTML">
+		<p>Loading the graph...</p>
+	</div>
+</section>
