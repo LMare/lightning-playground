@@ -2,13 +2,26 @@ package application
 
 import (
 	"context"
+	"log"
 
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/domain"
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/port"
 )
 
-func NewChannelService(channels port.ChannelGateway, payments port.PaymentGateway, notifier port.PaymentNotifier) *ChannelService {
-	return &ChannelService{channels: channels, payments: payments, notifier: notifier}
+// ChannelServiceOption configures a ChannelService.
+type ChannelServiceOption func(*ChannelService)
+
+// WithPeerLabels gives the service the store of the peer labels.
+func WithPeerLabels(labels port.PeerLabelRepository) ChannelServiceOption {
+	return func(s *ChannelService) { s.labels = labels }
+}
+
+func NewChannelService(channels port.ChannelGateway, payments port.PaymentGateway, notifier port.PaymentNotifier, opts ...ChannelServiceOption) *ChannelService {
+	s := &ChannelService{channels: channels, payments: payments, notifier: notifier}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // ChannelService is the use case set about peers, channels, invoices and payments.
@@ -16,6 +29,37 @@ type ChannelService struct {
 	channels port.ChannelGateway
 	payments port.PaymentGateway
 	notifier port.PaymentNotifier
+	labels   port.PeerLabelRepository
+}
+
+// ListPeerLabels returns every peer label.
+func (s *ChannelService) ListPeerLabels(ctx context.Context) ([]domain.PeerLabel, error) {
+	if s.labels == nil {
+		return []domain.PeerLabel{}, nil
+	}
+	return s.labels.FindAll(ctx)
+}
+
+// SetPeerLabel names a peer, replacing its previous label.
+func (s *ChannelService) SetPeerLabel(ctx context.Context, rawPubKey, rawLabel string) error {
+	pubKey, err := domain.ParsePeerPubKey(rawPubKey)
+	if err != nil {
+		return err
+	}
+	label, err := domain.ParsePeerLabel(rawLabel)
+	if err != nil {
+		return err
+	}
+	return s.labels.Save(ctx, domain.PeerLabel{PubKey: pubKey, Label: label})
+}
+
+// RemovePeerLabel removes the label of a peer; a peer without label is left as it is.
+func (s *ChannelService) RemovePeerLabel(ctx context.Context, rawPubKey string) error {
+	pubKey, err := domain.ParsePeerPubKey(rawPubKey)
+	if err != nil {
+		return err
+	}
+	return s.labels.Delete(ctx, pubKey)
 }
 
 // AddPeer connects the node to the peer described by a "<pubkey>@<host>" URI.
@@ -55,7 +99,26 @@ func (s *ChannelService) Pay(ctx context.Context, recipient domain.Recipient, id
 
 // ListChannels returns the open and pending channels of the node.
 func (s *ChannelService) ListChannels(ctx context.Context, id domain.NodeID) ([]domain.Channel, error) {
-	return s.channels.ListChannels(ctx, id)
+	channels, err := s.channels.ListChannels(ctx, id)
+	if err != nil || s.labels == nil {
+		return channels, err
+	}
+	labels, err := s.labels.FindAll(ctx)
+	if err != nil {
+		// the labels only decorate the list: show the channels without them
+		log.Printf("[ERROR] reading the peer labels: %v", err)
+		return channels, nil
+	}
+	byKey := make(map[domain.PeerPubKey]string, len(labels))
+	for _, l := range labels {
+		byKey[l.PubKey] = l.Label
+	}
+	for i := range channels {
+		if key, err := domain.ParsePeerPubKey(channels[i].RemotePubKey); err == nil {
+			channels[i].PeerLabel = byKey[key]
+		}
+	}
+	return channels, nil
 }
 
 // CloseChannel closes the channel identified by its channel point, cooperatively or by force,

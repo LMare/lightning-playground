@@ -35,6 +35,8 @@ type Repositories struct {
 	Setup   accountport.SetupRepository
 	// Macaroon keeps the macaroons baked for the users.
 	Macaroon lnd.MacaroonStore
+	// PeerLabel keeps the names the admin gave to the peers.
+	PeerLabel port.PeerLabelRepository
 }
 
 // Factories groups technical factories and tools (e.g. LND gRPC).
@@ -91,6 +93,8 @@ func InitRepositories(db *sql.DB, conf *config.Config) *Repositories {
 		Session:  postgres.NewPostgresSessionRepository(db),
 		Setup:    postgres.NewPostgresSetupRepository(db),
 		Macaroon: postgres.NewPostgresMacaroonStore(db),
+
+		PeerLabel: postgres.NewPostgresPeerLabelRepository(db),
 	}
 }
 
@@ -126,7 +130,7 @@ func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Confi
 		setup:      accountapp.NewSetupService(r.Account, r.Setup, r.Session, f.PasswordHasher, f.Clock),
 		account:    accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node),
 		node:       node,
-		channel:    lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus)),
+		channel:    lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus), lightningapp.WithPeerLabels(r.PeerLabel)),
 		nodeAccess: lightningapp.NewNodeAccessService(lnd),
 	}
 }

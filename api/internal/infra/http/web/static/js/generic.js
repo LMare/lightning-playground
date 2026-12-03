@@ -50,11 +50,12 @@ document.addEventListener("click", function (evt) {
 
 /**
  * A modal dialog hides the notifications behind its backdrop: close it once its request is over,
- * success or failure (the form keeps its values unless it resets itself).
+ * success or failure (the form keeps its values unless it resets itself). A button of the dialog
+ * sending its own request (hx-delete) does the same.
  */
 document.addEventListener("htmx:afterRequest", function (evt) {
 	const elt = evt.detail.elt;
-	if (elt.matches("form")) {
+	if (elt.matches("form, dialog button[hx-delete]")) {
 		elt.closest("dialog[open]")?.close();
 	}
 });

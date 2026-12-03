@@ -1,6 +1,6 @@
 {{$node := .NodeID}}{{range $i, $c := .Channels}}
 	<tr data-channel-point="{{.ChannelPoint}}" data-status="{{.Status}}">
-		<th scope="row" id="table-channels-body-row-{{$i}}" title="{{.RemotePubKey}}">{{truncate .RemotePubKey 8}}</th>
+		<th scope="row" id="table-channels-body-row-{{$i}}" title="{{.RemotePubKey}}">{{if .PeerLabel}}{{.PeerLabel}}{{else}}{{truncate .RemotePubKey 8}}{{end}}</th>
 		<td headers="table-channels-body-row-{{$i}} channel-capacity">{{.CapacitySat}}</td>
 		<td headers="table-channels-body-row-{{$i}} channel-local">{{.LocalBalanceSat}}</td>
 		<td headers="table-channels-body-row-{{$i}} channel-remote">{{.RemoteBalanceSat}}</td>

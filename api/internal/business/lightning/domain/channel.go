@@ -60,6 +60,8 @@ type Channel struct {
 	LocalBalanceSat  int64
 	RemoteBalanceSat int64
 	Status           ChannelStatus
+	// PeerLabel is the name given to the peer, "" when it has none.
+	PeerLabel string
 }
 
 // IsClosable tells whether a close can be requested (open channels only).

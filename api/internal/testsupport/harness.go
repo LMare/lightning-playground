@@ -38,6 +38,7 @@ type TestHarness struct {
 	SessionRepo  *FakeSessionRepository
 	SetupRepo    *FakeSetupRepository
 	Macaroons    *FakeMacaroonStore
+	PeerLabels   *FakePeerLabelRepository
 	Clock        *FakeClock // used by every account service
 
 	bootstrapNode string
@@ -86,6 +87,7 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 	sessionRepo := NewFakeSessionRepository()
 	setupRepo := NewFakeSetupRepository(accountRepo)
 	macaroons := NewFakeMacaroonStore(accountRepo)
+	peerLabels := NewFakePeerLabelRepository()
 
 	// mock factories
 	grpcClientFactoryMock := NewGrpcClientFactoryMock()
@@ -99,6 +101,8 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		Session:  sessionRepo,
 		Setup:    setupRepo,
 		Macaroon: macaroons,
+
+		PeerLabel: peerLabels,
 	}
 
 	factories := &bootstrap.Factories{
@@ -124,6 +128,7 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		SessionRepo:   sessionRepo,
 		SetupRepo:     setupRepo,
 		Macaroons:     macaroons,
+		PeerLabels:    peerLabels,
 		Clock:         clock,
 		bootstrapNode: cfg.BootstrapNode,
 		hasher:        hasher,

@@ -79,8 +79,10 @@ func (h *Handler) HandleNodePanel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	availability := h.nodeService.GetAvailability(r.Context(), id)
+	principal, _ := common.PrincipalFrom(r.Context())
 	w.Header().Set("HX-Trigger-After-Swap", "node-selected")
 	common.HTMXResponse(w, templates, "nodePanel.gohtml", nodePanelView{
+		IsAdmin:      principal.IsAdmin(),
 		ID:           id.String(),
 		Availability: string(availability),
 		RestoreOnly:  h.nodeService.RestoresOnly() == id,
@@ -89,6 +91,8 @@ func (h *Handler) HandleNodePanel(w http.ResponseWriter, r *http.Request) {
 
 // nodePanelView is the model of the nodePanel template.
 type nodePanelView struct {
+	// IsAdmin: the account may name the peers.
+	IsAdmin      bool
 	ID           string
 	Availability string
 	// RestoreOnly: the wallet of the node is not created here but restored on /setup/node.

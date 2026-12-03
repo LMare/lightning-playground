@@ -2,7 +2,9 @@ package lightninghttp
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/application"
@@ -513,5 +515,76 @@ func (h *Handler) HandleCloseChannel(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "The peer is offline, use force close.", err)
 	default:
 		common.Fail(response, request, "Unable to close the channel.", err)
+	}
+}
+
+// HandleListPeerLabels lists the labels of the peers, for every signed-in account. The HTML answer
+// is the options of the datalist offering the labelled peers.
+func (h *Handler) HandleListPeerLabels(response http.ResponseWriter, request *http.Request) {
+	labels, err := h.channelService.ListPeerLabels(request.Context())
+	if err != nil {
+		common.Fail(response, request, "Unable to list the peer labels.", err)
+		return
+	}
+
+	dtos := toPeerLabelDTOs(labels)
+	if common.IsHTMX(request) {
+		common.HTMXResponse(response, templates, "peerOptions.gohtml", dtos)
+	} else {
+		common.JSONResponse(response, dtos)
+	}
+}
+
+// HandleSetPeerLabel names a peer, or renames it. The route is reserved to the admin.
+func (h *Handler) HandleSetPeerLabel(response http.ResponseWriter, request *http.Request) {
+	if err := request.ParseForm(); err != nil {
+		common.FailCheck(response, request, "Invalid request.", nil)
+		return
+	}
+
+	err := h.channelService.SetPeerLabel(request.Context(), request.PostFormValue("pubKey"), request.PostFormValue("label"))
+	h.answerPeerLabelChange(response, request, err, "Peer label saved.", "Unable to save the peer label.")
+}
+
+// HandleRemovePeerLabel removes the label of a peer. The route is reserved to the admin.
+func (h *Handler) HandleRemovePeerLabel(response http.ResponseWriter, request *http.Request) {
+	// ParseForm ignores the body of a DELETE, where htmx puts the fields
+	body, err := io.ReadAll(http.MaxBytesReader(response, request.Body, maxFormBytes))
+	if err != nil {
+		common.FailCheck(response, request, "Invalid request.", nil)
+		return
+	}
+	form, err := url.ParseQuery(string(body))
+	if err != nil {
+		common.FailCheck(response, request, "Invalid request.", nil)
+		return
+	}
+	pubKey := form.Get("pubKey")
+	if pubKey == "" {
+		pubKey = request.URL.Query().Get("pubKey")
+	}
+
+	err = h.channelService.RemovePeerLabel(request.Context(), pubKey)
+	h.answerPeerLabelChange(response, request, err, "Peer label removed.", "Unable to remove the peer label.")
+}
+
+// maxFormBytes bounds the body read by the handlers parsing it themselves.
+const maxFormBytes = 4096
+
+func (h *Handler) answerPeerLabelChange(response http.ResponseWriter, request *http.Request, err error, okMessage, failMessage string) {
+	switch {
+	case err == nil:
+		if common.IsHTMX(request) {
+			response.Header().Set("HX-Trigger", "peer-labels-changed")
+			common.HTMXMessageOk(response, okMessage)
+		} else {
+			common.OkNoContent(response)
+		}
+	case errors.Is(err, domain.ErrInvalidPeerPubKey):
+		common.FailCheck(response, request, "The public key must be 66 hexadecimal characters.", err)
+	case errors.Is(err, domain.ErrInvalidPeerLabel):
+		common.FailCheck(response, request, "The label must have 1 to 64 characters, without control characters.", err)
+	default:
+		common.Fail(response, request, failMessage, err)
 	}
 }
