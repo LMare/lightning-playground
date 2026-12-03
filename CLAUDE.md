@@ -21,6 +21,7 @@ go run ./api/cmd          # run api locally (needs Postgres, see below; migratio
 docker buildx bake                 # build all images (docker-bake.hcl)
 docker compose up -d               # app (UI + API) on :3000 -> api :8080
 make all                           # Kubernetes: bake, kind cluster, load images, postgres (helm), deploy, hosts, monitoring
+make deploy                        # = apply-manifests (kubectl apply) then ensure-lnd-nodes (scales lnd up only: max of LND_MIN_NODES=4, current replicas, lnd-data-lnd-N volumes + 1); no $(MAKE) inside, so `make -n deploy` only prints
 make refresh-new-version           # bump version.txt (sed across yaml/env/bake files), rebuild app images, reload, redeploy
 make check-deps                    # verify docker/kind/kubectl/buildx/helm
 ```
@@ -29,7 +30,7 @@ First launch (README.md, "First launch"): the admin is created at `/setup` with 
 
 ## Architecture
 
-Entrypoints: `api/cmd` (api binary: `main.go` + `migration.go`; it is the only web server: it serves the pages, the static assets, the HTMX fragments and the JSON), and `cmd/{sidecar-api,sidecar-btcd,sidecar-lnd}` (each its own image; sidecars live in `sidecar/` and handle file/Kubernetes concerns such as macaroon/cert sharing; `sidecar-btcd mine` is the miner: at start it mines up to `MINER_BOOTSTRAP_HEIGHT` (not announced), then one block per `MINER_INTERVAL`, announced on `lp.notify.all`; see `sidecar/miner/`). There is no frontend service any more. `config.go` at the repo root is the shared env-driven `Config` (`.env`).
+Entrypoints: `api/cmd` (api binary: `main.go` + `migration.go`; it is the only web server: it serves the pages, the static assets, the HTMX fragments and the JSON), and `cmd/{sidecar-api,sidecar-btcd,sidecar-lnd}` (each its own image; sidecars live in `sidecar/` and handle file/Kubernetes concerns such as macaroon/cert sharing; `sidecar-btcd mine` is the miner: at start it mines up to `MINER_BOOTSTRAP_HEIGHT` (not announced), then one block per `MINER_INTERVAL`, announced on `lp.notify.all`; see `sidecar/miner/`). `sidecar-api` and `sidecar-lnd` never panic: each step is replayed by `sidecar/retry.go` (`Retry`, 1 s doubling to 30 s) and the Secret watch re-arms when it closes. On k8s the api pod mounts the service account token (projected volume `kube-api-access`, automount off) in `api` and `sidecar` only, not `debug`; `sidecar-api` needs it for the `lnd-credentials` Secret, so it can also scale `lnd`. There is no frontend service any more. `config.go` at the repo root is the shared env-driven `Config` (`.env`).
 
 Two listeners in the api binary: the **app** port `API_PORT` (8080; pages (`/`, `/hello`, `/node`, `/node/panel`, `/graph`, `/account`, `/admin/users`, `/setup/node`), public pages `/login`, `/setup`, `/asset/`, and the API under `/api/v1/` (`/api/v1/lightning/*`, `/api/v1/auth/*`, `/api/v1/accounts*`, `/api/v1/setup/node/wallet`, `/api/v1/stream-event`, `/api/v1/version`); the only one behind the ingress and published by compose) and the **ops** port `API_OPS_PORT` (9090; `/health`, `/ready`, `/metrics`; cluster-internal, not published, not exposed by the ingress; `/ready` answers 503 while the NATS connection is down, when `NATS_URL` is set). Both routers share one Prometheus registry; only the app router is instrumented.
 

@@ -150,7 +150,14 @@ app-ingress  (host lightning-playground.local, service api, port api)
 - lnd-service-account
 
 # Avec Roles/RoleBindings pour accéder aux secrets
+
+# Role api-lnd-scaler (api-role.yaml, api-rolebinding.yaml) : get/update de
+# statefulsets/scale, resourceNames lnd, rien d'autre. Utilisé par l'api pour ajouter un nœud.
 ```
+
+Le pod `api` désactive le montage automatique du jeton (`automountServiceAccountToken: false`) et monte un volume projeté `kube-api-access` (jeton de 3607 s, `ca.crt`, namespace) en lecture seule dans les conteneurs `api` et `sidecar`, pas dans `debug`. Le `sidecar` en a besoin pour lire et surveiller le Secret `lnd-credentials` ; conséquence : il peut aussi scaler `lnd`, comme l'api (même ServiceAccount).
+
+Les sidecars (`sidecar-api`, `sidecar-lnd`) ne s'arrêtent plus sur une erreur : chaque étape est rejouée (`sidecar/retry.go`, 1 s doublant jusqu'à 30 s) et la surveillance du Secret se réarme quand le watch se ferme.
 
 ### 7. **Secret**
 ```yaml
