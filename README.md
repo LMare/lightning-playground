@@ -218,6 +218,23 @@ kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 6
      The balance is refreshed when a node is selected, after a channel is opened or closed, or with the ↻ button. The wallet must be unlocked.
   7. Look at the "Channel graph" page to see the nodes you can access and the channels between them, with their capacity, state and, where you can see them, the balance on each side: a payment can only follow channels whose sending side holds enough balance. A user sees the balances of their own node's channels only.
 
+### Fake mailbox (invite and password reset)
+The api sends mails (invitation link, password reset link) to **Mailpit**, a fake SMTP server: nothing is delivered anywhere, you read the mails in its web inbox. It is for simnet only: the api refuses to start if `SMTP_ADDR` is set while `LND_NETWORK` is not `simnet`. Mails are kept in memory, a restart of Mailpit empties the inbox (use "Resend invite").
+
+Open the inbox:
+```bash
+# Docker compose: published on this machine only
+xdg-open http://localhost:8025
+# Kubernetes: not behind the ingress, use a port-forward
+kubectl -n lightning-playground port-forward svc/mailpit 8025:8025
+# then open http://localhost:8025
+```
+
+Try it by hand:
+ 1. Invite: as admin, on the "Users" page create a user with an email and no password. Open the inbox, follow the link (`/set-password?token=...`), choose a password, then log in. The "Resend invite" button sends a new link (the previous one stops working).
+ 2. Reset: on `/login` click "Forgot password?", give the email of an account. The page answers the same whether the email is known or not. Open the inbox and follow the link (valid 1 hour, single use). Setting the password ends the sessions of that account.
+ 3. Own email: on "Account", a signed-in user sets or clears their email (the current password is asked).
+
 ### Adding an lnd node
 On Kubernetes the admin adds a node from the "Users" page ("Add a node"): the api scales the `lnd` StatefulSet by one, up to `MAX_LND_NODES` (default 8, set in `kubernetes/manifests/api/api-deployment.yaml`, the admin's node included). The new node (`lnd-4`, ...) is "starting" until its certificate reaches the api, about a minute; the page updates by itself. It can then be given to a user, who creates its wallet at first login. A node whose wallet was created by a former owner is listed apart ("Has a wallet"), it holds their funds.
 

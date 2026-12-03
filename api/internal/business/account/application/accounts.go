@@ -2,9 +2,11 @@ package application
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"log"
 	"slices"
+	"strings"
 
 	"github.com/Lmare/lightning-playground/api/internal/business/account/domain"
 	"github.com/Lmare/lightning-playground/api/internal/business/account/port"
@@ -20,6 +22,20 @@ type AccountService struct {
 
 	provisioner port.NodeProvisioner
 	maxNodes    int
+
+	// mailer is nil when mail is disabled.
+	mailer  port.Mailer
+	tokens  port.TokenRepository
+	baseURL string
+}
+
+// WithMailer lets the admin invite users by email: links are built on baseURL.
+func WithMailer(mailer port.Mailer, tokens port.TokenRepository, baseURL string) AccountOption {
+	return func(s *AccountService) {
+		s.mailer = mailer
+		s.tokens = tokens
+		s.baseURL = baseURL
+	}
 }
 
 // AccountOption changes an AccountService.
@@ -159,6 +175,15 @@ func (s *AccountService) FreeNodes(ctx context.Context, actor domain.Principal) 
 
 // CreateUser creates an account with the user role, and optionally a node ("" for none).
 func (s *AccountService) CreateUser(ctx context.Context, actor domain.Principal, username, password, confirmation, nodeID string) (domain.Account, error) {
+	return s.CreateUserWithEmail(ctx, actor, username, "", password, confirmation, nodeID)
+}
+
+// CreateUserWithEmail creates a user with an email. With an empty password it is an invitation:
+// the account gets a password nobody knows, and a mail carries the link where the user chooses
+// theirs (domain.ErrMailDisabled when mail is not configured, and then nothing is created). A
+// password with an email only stores the email. When the mail cannot be sent the account stays,
+// the error is returned and the admin can resend the invitation.
+func (s *AccountService) CreateUserWithEmail(ctx context.Context, actor domain.Principal, username, rawEmail, password, confirmation, nodeID string) (domain.Account, error) {
 	if !actor.IsAdmin() {
 		return domain.Account{}, domain.ErrForbidden
 	}
@@ -166,22 +191,84 @@ func (s *AccountService) CreateUser(ctx context.Context, actor domain.Principal,
 	if err != nil {
 		return domain.Account{}, err
 	}
-	if err := domain.ValidateNewPassword([]byte(password), []byte(confirmation)); err != nil {
-		return domain.Account{}, err
+	var email domain.Email
+	if strings.TrimSpace(rawEmail) != "" {
+		if email, err = domain.ParseEmail(rawEmail); err != nil {
+			return domain.Account{}, err
+		}
+	}
+	invitation := email != "" && password == "" && confirmation == ""
+	if invitation && s.mailer == nil {
+		return domain.Account{}, domain.ErrMailDisabled
+	}
+	if !invitation {
+		if err := domain.ValidateNewPassword([]byte(password), []byte(confirmation)); err != nil {
+			return domain.Account{}, err
+		}
 	}
 	if err := s.checkNode(nodeID); err != nil {
 		return domain.Account{}, err
 	}
-	hash, err := s.hasher.Hash([]byte(password))
+	secret := []byte(password)
+	if invitation {
+		// nobody knows these bytes: the account cannot be opened before the link is used
+		secret = make([]byte, 32)
+		rand.Read(secret) // never returns an error
+	}
+	hash, err := s.hasher.Hash(secret)
 	if err != nil {
 		return domain.Account{}, err
 	}
-	return s.accounts.Create(ctx, domain.Account{
+	account, err := s.accounts.Create(ctx, domain.Account{
 		Username:     name,
 		Role:         domain.RoleUser,
 		NodeID:       nodeID,
+		Email:        email,
 		PasswordHash: hash,
 		CreatedAt:    s.clock.Now(),
+	})
+	if err != nil || !invitation {
+		return account, err
+	}
+	if err := s.sendInvitation(ctx, account); err != nil {
+		return domain.Account{}, err
+	}
+	return account, nil
+}
+
+// ResendInvite mails a new link to the email of the account, which revokes the previous one.
+// domain.ErrNoEmail when the account has none, domain.ErrMailDisabled without a mailer.
+func (s *AccountService) ResendInvite(ctx context.Context, actor domain.Principal, accountID string) error {
+	if !actor.IsAdmin() {
+		return domain.ErrForbidden
+	}
+	if accountID == "" {
+		return domain.ErrAccountNotFound
+	}
+	if s.mailer == nil {
+		return domain.ErrMailDisabled
+	}
+	account, err := s.accounts.FindByID(ctx, accountID)
+	if err != nil {
+		return err
+	}
+	if account.Email == "" {
+		return domain.ErrNoEmail
+	}
+	return s.sendInvitation(ctx, account)
+}
+
+// sendInvitation stores a new invite token of the account and mails its link.
+func (s *AccountService) sendInvitation(ctx context.Context, account domain.Account) error {
+	token, err := issueToken(ctx, s.tokens, s.clock, account.ID, domain.TokenInvite, domain.InviteTTL)
+	if err != nil {
+		return err
+	}
+	return s.mailer.Send(ctx, port.Message{
+		To:      string(account.Email),
+		Subject: "Your Lightning Playground invitation",
+		Body: "You are invited to Lightning Playground.\n\nOpen this link to choose your password:\n" +
+			setPasswordLink(s.baseURL, token) + "\n",
 	})
 }
 

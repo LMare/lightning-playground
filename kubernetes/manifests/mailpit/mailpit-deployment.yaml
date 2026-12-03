@@ -1,0 +1,49 @@
+# Fake mailbox (Mailpit): receives the invite and reset mails of the api, simnet only. Nothing is sent
+# out. Mails live in memory, a restart empties the inbox. The inbox is not behind the ingress: read it
+# with `kubectl -n lightning-playground port-forward svc/mailpit 8025:8025`.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    author: LMare
+  labels:
+    app: mailpit
+  name: mailpit
+  namespace: lightning-playground
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # one in-memory inbox: two pods side by side would split the mails
+  selector:
+    matchLabels:
+      app: mailpit
+  template:
+    metadata:
+      labels:
+        app: mailpit
+    spec:
+      containers:
+        - name: mailpit
+          image: axllent/mailpit:v1.34.1 # keep in sync with MAILPIT_TAG in .env
+          ports:
+            - name: smtp-port
+              containerPort: 1025
+            - name: http-port
+              containerPort: 8025
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: http-port
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http-port
+            initialDelaySeconds: 2
+            periodSeconds: 10
+      restartPolicy: Always

@@ -21,6 +21,34 @@ type AccountRepository interface {
 	AssignNode(ctx context.Context, accountID, nodeID string) error
 	UpdatePasswordHash(ctx context.Context, accountID string, hash []byte) error
 	AdminExists(ctx context.Context) (bool, error)
+	// FindByEmail returns domain.ErrAccountNotFound when no account has the email.
+	FindByEmail(ctx context.Context, email domain.Email) (domain.Account, error)
+	// UpdateEmail sets the email of the account; "" clears it. domain.ErrEmailTaken when another
+	// account has it.
+	UpdateEmail(ctx context.Context, accountID string, email domain.Email) error
+}
+
+// Message is a plain text mail.
+type Message struct {
+	To, Subject, Body string
+}
+
+// Mailer sends mail.
+type Mailer interface {
+	Send(ctx context.Context, message Message) error
+}
+
+// TokenRepository stores the one-time tokens by the hash of their secret.
+type TokenRepository interface {
+	// Create stores the token and deletes the unused tokens of the same account and purpose: a new
+	// link revokes the previous one.
+	Create(ctx context.Context, token domain.Token) error
+	// Find returns a token that is unused and not expired at now, else domain.ErrInvalidToken. It
+	// only reads.
+	Find(ctx context.Context, hash []byte, now time.Time) (domain.Token, error)
+	// Consume atomically marks a valid token as used and returns it, else domain.ErrInvalidToken.
+	// Of two concurrent calls, one wins.
+	Consume(ctx context.Context, hash []byte, now time.Time) (domain.Token, error)
 }
 
 // SetupRepository stores the state of the first-run setup, shared by every api instance.

@@ -19,6 +19,13 @@ var (
 	ErrSetupDone           = errors.New("setup already done")
 	ErrInvalidSetupCode    = errors.New("invalid setup code")
 
+	// Email and one-time tokens.
+	ErrInvalidEmail = errors.New("invalid email address")
+	ErrInvalidToken = errors.New("invalid or expired link")
+	ErrEmailTaken   = errors.New("email already used")
+	ErrMailDisabled = errors.New("sending mail is not configured")
+	ErrNoEmail      = errors.New("the account has no email")
+
 	// Node pool.
 	ErrProvisioningUnsupported = errors.New("the platform cannot add nodes")
 	ErrProvisioningConflict    = errors.New("another node request won the race")

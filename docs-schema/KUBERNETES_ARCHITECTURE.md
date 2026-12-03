@@ -81,6 +81,7 @@
 | **BTCD** | Service | StatefulSet + PVC (persistent blockchain) |
 | **LND** | 2 services | StatefulSet without a fixed replica count (4 at first, then `make ensure-lnd-nodes` and the Users page of the api only scale up) |
 | **NATS** | Service `nats` (hors compose, rien publié) | Deployment (1 pod, sans volume) + Service `nats` (ClusterIP) |
+| **Mailpit** (fausse boîte mail, simnet) | Service `mailpit`, inbox sur `127.0.0.1:8025` seulement, SMTP non publié | Deployment (1 pod, en mémoire) + Service `mailpit` (ClusterIP 1025/8025), pas d'ingress : `kubectl port-forward svc/mailpit 8025:8025` |
 | **Réseau** | Docker bridge | Service DNS (lnd-0.lnd-headless.svc.cluster.local) |
 | **Volumes** | Named volumes | PersistentVolumeClaim (PVC) |
 | **Certificats** | Fichiers partagés | Kubernetes Secrets |
@@ -121,7 +122,7 @@ kind: StatefulSet
 ### 3. **Service**
 ```yaml
 # Types utilisés:
-- ClusterIP (default) - api (ports `api` 8080 et `ops` 9090), nats (port 4222)
+- ClusterIP (default) - api (ports `api` 8080 et `ops` 9090), nats (port 4222), mailpit (ports 1025 SMTP et 8025 inbox, jamais derrière l'ingress)
 - Headless - btcd-headless, lnd-headless (DNS direct)
 ```
 

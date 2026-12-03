@@ -59,6 +59,12 @@ spec:
                   fieldPath: metadata.namespace
             - name: NATS_URL
               value: nats://nats.lightning-playground.svc.cluster.local:4222
+            - name: SMTP_ADDR # fake mailbox (Mailpit), simnet only
+              value: mailpit.lightning-playground.svc.cluster.local:1025
+            - name: SMTP_FROM
+              value: noreply@lightning-playground.local
+            - name: APP_BASE_URL # base of the links in the mails: the ingress URL
+              value: http://lightning-playground.local
             - name: BOOTSTRAP_WALLET_SEED # simnet only, public (see api-bootstrap-secret.yaml)
               valueFrom:
                 secretKeyRef:

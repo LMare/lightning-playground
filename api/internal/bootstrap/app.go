@@ -22,6 +22,7 @@ import (
 	"github.com/Lmare/lightning-playground/api/internal/infra/kubernetes"
 	natsbus "github.com/Lmare/lightning-playground/api/internal/infra/nats"
 	"github.com/Lmare/lightning-playground/api/internal/infra/postgres"
+	smtpmail "github.com/Lmare/lightning-playground/api/internal/infra/smtp"
 	sse "github.com/Lmare/lightning-playground/api/internal/infra/sse"
 	exception "github.com/Lmare/lightning-playground/api/internal/shared/exception"
 )
@@ -39,6 +40,8 @@ type Repositories struct {
 	Macaroon lnd.MacaroonStore
 	// PeerLabel keeps the names the admin gave to the peers.
 	PeerLabel port.PeerLabelRepository
+	// Token keeps the one-time tokens of the invitations and the password resets.
+	Token accountport.TokenRepository
 }
 
 // Factories groups technical factories and tools (e.g. LND gRPC).
@@ -48,12 +51,15 @@ type Factories struct {
 	Clock             accountport.Clock
 	// NodeProvisioner adds nodes to the platform.
 	NodeProvisioner accountport.NodeProvisioner
+	// Mailer sends the mails; nil when mail is disabled.
+	Mailer accountport.Mailer
 }
 
 type services struct {
 	auth       *accountapp.AuthService
 	setup      *accountapp.SetupService
 	account    *accountapp.AccountService
+	resets     *accountapp.PasswordResetService
 	node       *lightningapp.NodeService
 	channel    *lightningapp.ChannelService
 	graph      *lightningapp.GraphService
@@ -100,22 +106,32 @@ func InitRepositories(db *sql.DB, conf *config.Config) *Repositories {
 		Macaroon: postgres.NewPostgresMacaroonStore(db),
 
 		PeerLabel: postgres.NewPostgresPeerLabelRepository(db),
+		Token:     postgres.NewPostgresTokenRepository(db),
 	}
 }
 
 // InitFactories builds shared factories. NODE_PROVISIONER picks how nodes are added; an unknown
 // value, or a Kubernetes client that cannot be built, stops the api.
 func InitFactories(cfg *config.Config) (*Factories, error) {
+	// the mails (invite, reset links) go to a fake mailbox: never outside simnet
+	if cfg.SMTPAddr != "" && cfg.LndNetwork != "simnet" {
+		return nil, exception.NewError("SMTP_ADDR is set but LND_NETWORK is "+cfg.LndNetwork+": mail is only allowed on simnet", nil)
+	}
 	provisioner, err := initNodeProvisioner(cfg)
 	if err != nil {
 		return nil, err
 	}
-	return &Factories{
+	factories := &Factories{
 		GrpcClientFactory: lnd.NewGrpcClientFactory(),
 		PasswordHasher:    crypto.NewBcryptHasher(passwordCost),
 		Clock:             systemClock{},
 		NodeProvisioner:   provisioner,
-	}, nil
+	}
+	// the interface stays nil without a server: a nil *Mailer inside it would count as a mailer
+	if cfg.SMTPAddr != "" {
+		factories.Mailer = smtpmail.NewMailer(cfg.SMTPAddr, cfg.SMTPFrom)
+	}
+	return factories, nil
 }
 
 func initNodeProvisioner(cfg *config.Config) (accountport.NodeProvisioner, error) {
@@ -147,11 +163,19 @@ func InitServices(r *Repositories, f *Factories, bus sse.Bus, conf *config.Confi
 	lnd := lnd.NewGateway(f.GrpcClientFactory, lnd.NewConfigConnectionResolver(conf), lnd.WithMacaroonStore(r.Macaroon))
 	node := lightningapp.NewNodeService(r.Node, lnd, lnd, sse.NewNodeNotifier(bus),
 		lightningapp.WithBootstrapWallet(bootstrapWallet(conf)))
+	accountOptions := []accountapp.AccountOption{accountapp.WithNodeProvisioner(f.NodeProvisioner, conf.MaxLndNodes)}
+	if f.Mailer != nil {
+		accountOptions = append(accountOptions, accountapp.WithMailer(f.Mailer, r.Token, conf.AppBaseURL))
+	}
+	resets := accountapp.NewPasswordResetService(r.Account, r.Token, r.Session, f.PasswordHasher, f.Clock)
+	if f.Mailer != nil {
+		resets.WithMailer(f.Mailer, conf.AppBaseURL)
+	}
 	return &services{
-		auth:  accountapp.NewAuthService(r.Account, r.Session, f.PasswordHasher, f.Clock),
-		setup: accountapp.NewSetupService(r.Account, r.Setup, r.Session, f.PasswordHasher, f.Clock),
-		account: accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node,
-			accountapp.WithNodeProvisioner(f.NodeProvisioner, conf.MaxLndNodes)),
+		auth:       accountapp.NewAuthService(r.Account, r.Session, f.PasswordHasher, f.Clock),
+		setup:      accountapp.NewSetupService(r.Account, r.Setup, r.Session, f.PasswordHasher, f.Clock),
+		account:    accountapp.NewAccountService(r.Account, f.PasswordHasher, f.Clock, r.Node, accountOptions...),
+		resets:     resets,
 		node:       node,
 		channel:    lightningapp.NewChannelService(lnd, lnd, sse.NewPaymentNotifier(bus), lightningapp.WithPeerLabels(r.PeerLabel)),
 		graph:      lightningapp.NewGraphService(r.Node, lnd, lnd, lnd, r.PeerLabel),
@@ -178,7 +202,7 @@ func bootstrapWallet(conf *config.Config) lightningdomain.BootstrapWallet {
 func InitHandlers(s *services, hub *sse.Hub, conf *config.Config, readinessChecks ...common.ReadinessCheck) *handlers {
 	pages := web.NewHandler(s.node)
 	return &handlers{
-		auth: authhttp.NewHandler(s.auth, s.setup, s.account, s.nodeAccess, s.node, pages, authhttp.Config{
+		auth: authhttp.NewHandler(s.auth, s.setup, s.account, s.resets, s.nodeAccess, s.node, pages, authhttp.Config{
 			CookieSecure:         conf.CookieSecure,
 			BootstrapNode:        conf.BootstrapNode,
 			SessionCheckInterval: conf.StreamSessionCheckInterval,

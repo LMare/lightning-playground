@@ -19,6 +19,12 @@ import (
 type Pages interface {
 	RenderLogin(w http.ResponseWriter, status int, message string)
 	RenderSetup(w http.ResponseWriter, status int, message string)
+	// RenderSetPassword shows the form of a one-time link; without a token it only shows the reason
+	// of a refusal.
+	RenderSetPassword(w http.ResponseWriter, status int, token, message string)
+	// RenderForgot shows the form asking for a reset link; sent adds the notice that follows a
+	// request, the same whatever the address.
+	RenderForgot(w http.ResponseWriter, sent bool)
 }
 
 // NodeAccess withdraws the access an account was given to its node. It belongs to the lightning
@@ -41,6 +47,7 @@ type Handler struct {
 	auth     *application.AuthService
 	setup    *application.SetupService
 	accounts *application.AccountService
+	resets   *application.PasswordResetService
 	access   NodeAccess
 	states   NodeStates
 	pages    Pages
@@ -51,7 +58,7 @@ type Handler struct {
 }
 
 // NewHandler builds the authentication handlers.
-func NewHandler(auth *application.AuthService, setup *application.SetupService, accounts *application.AccountService, access NodeAccess, states NodeStates, pages Pages, conf Config) *Handler {
+func NewHandler(auth *application.AuthService, setup *application.SetupService, accounts *application.AccountService, resets *application.PasswordResetService, access NodeAccess, states NodeStates, pages Pages, conf Config) *Handler {
 	if conf.SessionCheckInterval <= 0 {
 		conf.SessionCheckInterval = defaultSessionCheckInterval
 	}
@@ -59,6 +66,7 @@ func NewHandler(auth *application.AuthService, setup *application.SetupService, 
 		auth:                 auth,
 		setup:                setup,
 		accounts:             accounts,
+		resets:               resets,
 		access:               access,
 		states:               states,
 		pages:                pages,
@@ -85,6 +93,11 @@ var errorMessages = []struct {
 	{domain.ErrUnknownNode, "Unknown node."},
 	{domain.ErrAdminNodeFixed, "The node of the admin cannot be changed."},
 	{domain.ErrAccountNotFound, "Unknown account."},
+	{domain.ErrInvalidEmail, "Invalid email address."},
+	{domain.ErrEmailTaken, "This email is already used by another account."},
+	{domain.ErrNoEmail, "This account has no email."},
+	{domain.ErrMailDisabled, "Sending mail is not configured."},
+	{domain.ErrInvalidToken, "This link is invalid or has expired."},
 }
 
 // userMessage looks up the readable message of a business error.
@@ -230,6 +243,43 @@ func (h *Handler) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 	common.OkNoContent(w)
 }
 
+// HandleChangeEmail sets, replaces or clears the email of the signed-in account, which needs the
+// current password. Only the principal is changed; the fields are only read from the POST body and
+// neither the password nor the address is logged.
+func (h *Handler) HandleChangeEmail(w http.ResponseWriter, r *http.Request) {
+	principal, _ := common.PrincipalFrom(r.Context())
+	err := h.auth.ChangeEmail(r.Context(), principal.AccountID, r.PostFormValue("currentPassword"), r.PostFormValue("email"))
+	if err != nil {
+		if errors.Is(err, domain.ErrEmailTaken) && !common.IsHTMX(r) {
+			common.LogException(err)
+			w.Header().Add("Vary", "HX-Request")
+			http.Error(w, "This email is already used by another account.", http.StatusConflict)
+			return
+		}
+		failAction(w, r, "Unable to change the email.", err)
+		return
+	}
+	if common.IsHTMX(r) {
+		common.HTMXMessageOk(w, "Email saved.")
+		return
+	}
+	common.OkNoContent(w)
+}
+
+// HandleForgotPage shows the form asking for a reset link.
+func (h *Handler) HandleForgotPage(w http.ResponseWriter, r *http.Request) {
+	h.pages.RenderForgot(w, false)
+}
+
+// HandleForgot asks for a reset link. The answer is the same whatever happens (known address or
+// not, mail sent or not), so that it cannot be used to find out which addresses have an account.
+func (h *Handler) HandleForgot(w http.ResponseWriter, r *http.Request) {
+	if err := h.resets.RequestReset(r.Context(), r.PostFormValue("email")); err != nil {
+		common.LogException(err)
+	}
+	h.pages.RenderForgot(w, true)
+}
+
 // HandleListAccounts shows the accounts, with the forms to create one and to assign the nodes.
 func (h *Handler) HandleListAccounts(w http.ResponseWriter, r *http.Request) {
 	principal, _ := common.PrincipalFrom(r.Context())
@@ -257,13 +307,53 @@ func (h *Handler) HandleListAccounts(w http.ResponseWriter, r *http.Request) {
 // HandleCreateAccount creates a user.
 func (h *Handler) HandleCreateAccount(w http.ResponseWriter, r *http.Request) {
 	principal, _ := common.PrincipalFrom(r.Context())
-	_, err := h.accounts.CreateUser(r.Context(), principal, r.PostFormValue("username"),
+	_, err := h.accounts.CreateUserWithEmail(r.Context(), principal, r.PostFormValue("username"), r.PostFormValue("email"),
 		r.PostFormValue("password"), r.PostFormValue("confirm"), r.PostFormValue("nodeId"))
 	if err != nil {
-		failAction(w, r, "Unable to create the user.", err)
+		failInvitation(w, r, "Unable to create the user.", err)
 		return
 	}
 	accountsChanged(w, r, "User created.")
+}
+
+// HandleResendInvitation mails a new link to the email of an account.
+func (h *Handler) HandleResendInvitation(w http.ResponseWriter, r *http.Request) {
+	principal, _ := common.PrincipalFrom(r.Context())
+	if err := h.accounts.ResendInvite(r.Context(), principal, r.PostFormValue("accountId")); err != nil {
+		failInvitation(w, r, "Unable to send the invitation.", err)
+		return
+	}
+	accountsChanged(w, r, "Invitation sent.")
+}
+
+// invitationRefusals are the plain statuses of the refusals of an invitation; the other business
+// errors are bad requests.
+var invitationRefusals = []struct {
+	sentinel error
+	status   int
+}{
+	{domain.ErrEmailTaken, http.StatusConflict},
+	{domain.ErrNoEmail, http.StatusConflict},
+	{domain.ErrAccountNotFound, http.StatusNotFound},
+	{domain.ErrMailDisabled, http.StatusNotImplemented},
+}
+
+// failInvitation answers a refused creation or invitation: the reason of a business error with its
+// status, else a generic failure that does not tell the cause (the mail server error stays in the
+// logs).
+func failInvitation(w http.ResponseWriter, r *http.Request, fallback string, err error) {
+	message, known := userMessage(err)
+	if known && !common.IsHTMX(r) {
+		for _, refusal := range invitationRefusals {
+			if errors.Is(err, refusal.sentinel) {
+				common.LogException(err)
+				w.Header().Add("Vary", "HX-Request")
+				http.Error(w, message, refusal.status)
+				return
+			}
+		}
+	}
+	failAction(w, r, fallback, err)
 }
 
 // HandleAssignNode gives a node to an account, or takes it away with an empty node id, then revokes

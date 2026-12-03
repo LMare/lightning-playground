@@ -16,6 +16,7 @@ load-images:
 	@# image with the containerd image store, so only the host platform is saved and loaded as an archive.
 	@for img in \
 		nats:$$(sed -n 's/^NATS_TAG=//p' .env) \
+		axllent/mailpit:$$(sed -n 's/^MAILPIT_TAG=//p' .env) \
 		lightninglabs/lnd:$$(sed -n 's/^LND_TAG=//p' .env); do \
 		ARCHIVE=$$(mktemp); \
 		{ docker image inspect $$img >/dev/null 2>&1 || docker pull $$img; } && \

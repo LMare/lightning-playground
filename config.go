@@ -37,6 +37,12 @@ type Config struct {
 	// KubeNamespace and LndStatefulSet locate the StatefulSet scaled to add a node.
 	KubeNamespace  string
 	LndStatefulSet string
+	// SMTPAddr is the host:port of the SMTP server receiving the mails; empty: mail is disabled.
+	SMTPAddr string
+	// SMTPFrom is the sender of the mails.
+	SMTPFrom string
+	// AppBaseURL is the public URL of the app, the base of the links sent by mail.
+	AppBaseURL string
 }
 
 // defaultStreamSessionCheckInterval applies when SSE_SESSION_CHECK_INTERVAL is unset or invalid.
@@ -77,6 +83,9 @@ func Load() *Config {
 			MaxLndNodes:                getPositiveIntEnv("MAX_LND_NODES", defaultMaxLndNodes),
 			KubeNamespace:              getEnv("POD_NAMESPACE", "lightning-playground"),
 			LndStatefulSet:             getEnv("LND_STATEFULSET", "lnd"),
+			SMTPAddr:                   getEnv("SMTP_ADDR", ""),
+			SMTPFrom:                   getEnv("SMTP_FROM", "noreply@lightning-playground.local"),
+			AppBaseURL:                 getEnv("APP_BASE_URL", "http://localhost:8080"),
 		}
 	})
 

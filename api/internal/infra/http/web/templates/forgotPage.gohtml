@@ -1,0 +1,12 @@
+{{template "public-head" "Forgot password"}}
+	<main class="w-full max-w-sm bg-base-100 p-4 rounded-box shadow-md">
+		<h2 id="forgot-title" class="text-xl font-semibold mb-3">Forgot password</h2>
+		{{if .Sent}}<p role="status" class="mb-3 rounded border-l-4 border-green-600 p-2 text-sm">If an account uses this address, a link to choose a new password was sent to it.</p>{{end}}
+		<form method="post" action="/forgot" aria-labelledby="forgot-title" class="flex flex-col gap-2">
+			<label for="forgot-email">Email</label>
+			<input type="email" id="forgot-email" name="email" autocomplete="email" required autofocus class="border px-2 py-1 rounded">
+			<button type="submit" class="self-end border border-gray-300 p-1 rounded text-sm">Send the link</button>
+		</form>
+		<p class="mt-3 text-sm"><a href="/login" class="underline">Back to the login page</a></p>
+	</main>
+{{template "public-foot"}}

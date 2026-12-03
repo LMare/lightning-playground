@@ -1,0 +1,20 @@
+# Internal access to the fake mailbox: SMTP mailpit.lightning-playground.svc.cluster.local:1025, inbox on 8025
+# (cluster-internal, no ingress rule: use kubectl port-forward).
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: lightning-playground
+  labels:
+    app: mailpit
+spec:
+  type: ClusterIP
+  selector:
+    app: mailpit
+  ports:
+    - name: smtp
+      port: 1025
+      targetPort: smtp-port
+    - name: http
+      port: 8025
+      targetPort: http-port

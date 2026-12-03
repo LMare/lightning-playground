@@ -41,6 +41,8 @@ type TestHarness struct {
 	SetupRepo    *FakeSetupRepository
 	Macaroons    *FakeMacaroonStore
 	PeerLabels   *FakePeerLabelRepository
+	TokenRepo    *FakeTokenRepo
+	Mailer       *FakeMailer
 	Clock        *FakeClock // used by every account service
 	// Provisioner is the platform adding nodes; nil with WithFixedNodeProvisioner.
 	Provisioner *FakeNodeProvisioner
@@ -62,6 +64,14 @@ type harnessSettings struct {
 	cfg *config.Config
 	// fixedNodes wires the real fixednodes adapter instead of the fake provisioner.
 	fixedNodes bool
+	// noMailer leaves the mailer out: mail is disabled.
+	noMailer bool
+}
+
+// WithoutMailer disables mail, as an api started without SMTP_ADDR: the mailer given to the
+// services is a nil interface.
+func WithoutMailer() HarnessOption {
+	return func(s *harnessSettings) { s.noMailer = true }
 }
 
 // WithConfig edits the configuration of the application.
@@ -94,6 +104,7 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		BootstrapNode: "lnd-0",
 		CookieSecure:  "auto",
 		MaxLndNodes:   8,
+		AppBaseURL:    "http://app.test",
 	}
 	settings := &harnessSettings{cfg: cfg}
 	for _, option := range options {
@@ -107,6 +118,8 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 	setupRepo := NewFakeSetupRepository(accountRepo)
 	macaroons := NewFakeMacaroonStore(accountRepo)
 	peerLabels := NewFakePeerLabelRepository()
+	tokenRepo := NewFakeTokenRepo()
+	mailer := NewFakeMailer()
 
 	// mock factories
 	grpcClientFactoryMock := NewGrpcClientFactoryMock()
@@ -122,6 +135,7 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		Macaroon: macaroons,
 
 		PeerLabel: peerLabels,
+		Token:     tokenRepo,
 	}
 
 	var provisioner *FakeNodeProvisioner
@@ -136,6 +150,9 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		PasswordHasher:    hasher,
 		Clock:             clock,
 		NodeProvisioner:   nodeProvisioner,
+	}
+	if !settings.noMailer {
+		factories.Mailer = mailer // never assign a typed nil: the services test the interface
 	}
 
 	hub := sse.NewHub()
@@ -156,6 +173,8 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		SetupRepo:     setupRepo,
 		Macaroons:     macaroons,
 		PeerLabels:    peerLabels,
+		TokenRepo:     tokenRepo,
+		Mailer:        mailer,
 		Clock:         clock,
 		Provisioner:   provisioner,
 		bootstrapNode: cfg.BootstrapNode,
