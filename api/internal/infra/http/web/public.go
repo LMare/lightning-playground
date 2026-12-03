@@ -20,15 +20,26 @@ func (h *Handler) RenderSetup(w http.ResponseWriter, status int, message string)
 	renderPublicPage(w, status, "setupPage.gohtml", message)
 }
 
+// RenderSetPassword renders the page of a one-time link: the form when a token is given, else only
+// the reason of the refusal. The link is a secret: the page is not cached and sends no referrer.
+func (h *Handler) RenderSetPassword(w http.ResponseWriter, status int, token, message string) {
+	renderPublicPageWith(w, status, "setPasswordPage.gohtml", map[string]any{"Error": message, "Token": token})
+}
+
 func renderPublicPage(w http.ResponseWriter, status int, name, message string) {
+	renderPublicPageWith(w, status, name, map[string]any{"Error": message})
+}
+
+func renderPublicPageWith(w http.ResponseWriter, status int, name string, data map[string]any) {
 	var out bytes.Buffer
-	if err := templates.ExecuteTemplate(&out, name, map[string]any{"Error": message}); err != nil {
+	if err := templates.ExecuteTemplate(&out, name, data); err != nil {
 		log.Printf("[ERROR] rendering page %s: %v", name, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
 	w.Write(out.Bytes())
 }

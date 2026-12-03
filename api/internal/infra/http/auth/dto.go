@@ -13,12 +13,13 @@ type accountDTO struct {
 	Username string `json:"username"`
 	Role     string `json:"role"`
 	NodeID   string `json:"nodeId"`
+	Email    string `json:"email,omitempty"`
 }
 
 func toAccountDTOs(accounts []domain.Account) []accountDTO {
 	dtos := make([]accountDTO, 0, len(accounts))
 	for _, a := range accounts {
-		dtos = append(dtos, accountDTO{ID: a.ID, Username: string(a.Username), Role: string(a.Role), NodeID: a.NodeID})
+		dtos = append(dtos, accountDTO{ID: a.ID, Username: string(a.Username), Role: string(a.Role), NodeID: a.NodeID, Email: string(a.Email)})
 	}
 	return dtos
 }

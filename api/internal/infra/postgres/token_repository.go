@@ -48,6 +48,15 @@ func (r *PostgresTokenRepository) Create(ctx context.Context, token domain.Token
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after a commit
 
+	// the row of the account is the lock of its tokens: a concurrent Create waits here, then its
+	// DELETE sees the token this one inserted, so one unused token per account and purpose is left
+	var locked string
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM accounts WHERE id = $1 FOR UPDATE", token.AccountID).Scan(&locked); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.ErrAccountNotFound
+		}
+		return mapTokenError(err)
+	}
 	if _, err := tx.ExecContext(ctx,
 		"DELETE FROM account_tokens WHERE account_id = $1 AND purpose = $2 AND used_at IS NULL",
 		token.AccountID, string(token.Purpose)); err != nil {

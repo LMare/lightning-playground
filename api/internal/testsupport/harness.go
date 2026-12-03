@@ -64,6 +64,14 @@ type harnessSettings struct {
 	cfg *config.Config
 	// fixedNodes wires the real fixednodes adapter instead of the fake provisioner.
 	fixedNodes bool
+	// noMailer leaves the mailer out: mail is disabled.
+	noMailer bool
+}
+
+// WithoutMailer disables mail, as an api started without SMTP_ADDR: the mailer given to the
+// services is a nil interface.
+func WithoutMailer() HarnessOption {
+	return func(s *harnessSettings) { s.noMailer = true }
 }
 
 // WithConfig edits the configuration of the application.
@@ -142,7 +150,9 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		PasswordHasher:    hasher,
 		Clock:             clock,
 		NodeProvisioner:   nodeProvisioner,
-		Mailer:            mailer,
+	}
+	if !settings.noMailer {
+		factories.Mailer = mailer // never assign a typed nil: the services test the interface
 	}
 
 	hub := sse.NewHub()
