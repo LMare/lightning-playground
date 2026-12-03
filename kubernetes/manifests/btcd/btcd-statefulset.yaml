@@ -60,8 +60,9 @@ spec:
             - --txindex
             - --miningaddr=$(MINING_ADDR)
           env:
+            # first np2wkh address of BOOTSTRAP_WALLET_SEED (api-bootstrap secret): change them together
             - name: MINING_ADDR
-              value: rqPdZksgNkSCyiqWqBpAzjCrixW1XUNy4A
+              value: ris1zgtkM94eDYZAgBgaM5djJcdd72xPSr
           volumeMounts:
             - mountPath: /root/.btcd
               name: btcd-data
@@ -79,6 +80,8 @@ spec:
           env:
             - name: MINER_INTERVAL
               value: "10m"
+            - name: MINER_BOOTSTRAP_HEIGHT # at start, mine up to this height (activates taproot)
+              value: "1500"
             - name: NATS_URL
               value: "nats://nats.lightning-playground.svc.cluster.local:4222"
           volumeMounts:

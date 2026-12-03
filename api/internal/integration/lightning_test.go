@@ -22,6 +22,7 @@ func TestHandleShowUri_InvalidID(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -38,6 +39,7 @@ func TestHandleShowUri_MissingID(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -54,6 +56,7 @@ func TestHandleNodeInfo_InvalidID(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -73,6 +76,7 @@ func TestHandleAddPeer_InvalidID(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -91,6 +95,7 @@ func TestHandleOpenChannel_InvalidID(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -109,6 +114,7 @@ func TestHandleOpenChannel_InvalidAmount(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -127,6 +133,7 @@ func TestHandleCreateInvoice_InvalidID(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -145,6 +152,7 @@ func TestHandleCreateInvoice_InvalidAmount(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -163,6 +171,7 @@ func TestHandleMakePayment_InvalidID(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -181,6 +190,7 @@ func TestHandleMakePayment_MissingRequest(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -199,6 +209,7 @@ func TestHandleUpdateNodeAlias_InvalidID(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)
@@ -217,6 +228,7 @@ func TestHandleUpdateNodeAlias_MissingID(t *testing.T) {
 	rr := httptest.NewRecorder()
 
 	// Call the handler
+	req.AddCookie(h.AdminCookie())
 	h.Router.ServeHTTP(rr, req)
 
 	// Check the status code - should be 400 (Bad Request)

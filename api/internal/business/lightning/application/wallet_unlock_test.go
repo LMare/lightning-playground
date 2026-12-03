@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/application"
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/domain"
@@ -57,15 +56,15 @@ func TestUnlockWallet_LockedCallsTheGatewayWithExactArguments(t *testing.T) {
 	stream := &testsupport.MockWalletStateStream{}
 	stream.On("Recv").Return(domain.WalletServerActive, nil).Once()
 	stream.On("Close").Return(nil)
-	wallet.On("SubscribeState", mock.Anything, domain.NodeID("lnd-0")).Return(stream, nil)
+	subscribed, onSubscribe := signal()
+	wallet.On("SubscribeState", mock.Anything, domain.NodeID("lnd-0")).Run(onSubscribe).Return(stream, nil)
 	wallet.On("Unlock", mock.Anything, domain.NodeID("lnd-0"), []byte("s3cret")).Return(nil).Once()
 	notifier.On("StateChanged", domain.NodeID("lnd-0")).Return()
 	notifier.On("Ready", recipient, domain.NodeID("lnd-0")).Return()
 	inspector.On("GetInfo", mock.Anything, mock.Anything).Return(domain.NodeInfo{}, nil)
 
 	assert.NoError(t, svc.UnlockWallet(context.Background(), recipient, "lnd-0", []byte("s3cret")))
-	require.Eventually(t, func() bool { return calledMethod(wallet.Calls, "SubscribeState") },
-		time.Second, 5*time.Millisecond, "a successful unlock must start the follow")
+	await(t, subscribed, "a successful unlock must start the follow")
 }
 
 func TestUnlockWallet_NotLockedStates(t *testing.T) {

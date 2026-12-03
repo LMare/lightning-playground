@@ -78,6 +78,7 @@ type channelDTO struct {
 	Status           string `json:"status"`
 	StatusLabel      string `json:"statusLabel"`
 	Closable         bool   `json:"closable"`
+	PeerLabel        string `json:"peerLabel"`
 }
 
 // channelsView is the model of the HTMX channels template.
@@ -102,6 +103,7 @@ func toChannelDTOs(channels []domain.Channel) []channelDTO {
 			Status:           string(c.Status),
 			StatusLabel:      channelStatusLabel(c.Status),
 			Closable:         c.IsClosable(),
+			PeerLabel:        c.PeerLabel,
 		})
 	}
 	return dtos
@@ -173,7 +175,9 @@ func toBalanceDTO(b domain.Balance) balanceDTO {
 // nodesView is the model of the HTMX nodes template: the rows and the node whose panel is open.
 type nodesView struct {
 	Selected string
-	Nodes    []nodeSummaryDTO
+	// RestoreOnly is the node offering no wallet creation, "" for none.
+	RestoreOnly string
+	Nodes       []nodeSummaryDTO
 }
 
 // walletCreatedDTO is the JSON answer of a successful wallet creation: the 24-word seed, shown
@@ -192,4 +196,18 @@ type walletSeedView struct {
 type nodeInfoView struct {
 	NodeID string
 	Info   nodeInfoDTO
+}
+
+// peerLabelDTO is a peer and the name given to it.
+type peerLabelDTO struct {
+	PubKey string `json:"pubKey"`
+	Label  string `json:"label"`
+}
+
+func toPeerLabelDTOs(labels []domain.PeerLabel) []peerLabelDTO {
+	dtos := make([]peerLabelDTO, 0, len(labels))
+	for _, l := range labels {
+		dtos = append(dtos, peerLabelDTO{PubKey: string(l.PubKey), Label: l.Label})
+	}
+	return dtos
 }

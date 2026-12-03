@@ -17,8 +17,9 @@ const (
 	defaultProbeInterval = time.Second
 )
 
-func NewNodeService(repo port.NodeRepository, inspector port.NodeInspector, wallet port.WalletGateway, notifier port.NodeNotifier) *NodeService {
-	return &NodeService{
+// NewNodeService builds the node use cases.
+func NewNodeService(repo port.NodeRepository, inspector port.NodeInspector, wallet port.WalletGateway, notifier port.NodeNotifier, options ...NodeServiceOption) *NodeService {
+	service := &NodeService{
 		repo:          repo,
 		inspector:     inspector,
 		wallet:        wallet,
@@ -26,6 +27,10 @@ func NewNodeService(repo port.NodeRepository, inspector port.NodeInspector, wall
 		followTimeout: defaultFollowTimeout,
 		probeInterval: defaultProbeInterval,
 	}
+	for _, option := range options {
+		option(service)
+	}
+	return service
 }
 
 // NodeService is the use case set about the nodes themselves.
@@ -34,14 +39,17 @@ type NodeService struct {
 	inspector port.NodeInspector
 	wallet    port.WalletGateway
 	notifier  port.NodeNotifier
+	// bootstrap is the node whose wallet is restored from a seed; its zero value restricts none.
+	bootstrap domain.BootstrapWallet
 
 	followTimeout time.Duration
 	probeInterval time.Duration
 }
 
-// ListNodes returns every node with its wallet state. Alias and color are only filled when the
-// node is ready to answer GetInfo; unreachable nodes are kept with the state "unreachable".
-func (s *NodeService) ListNodes(ctx context.Context) ([]domain.NodeSummary, error) {
+// ListNodes returns every node the viewer has access to, with its wallet state; the others are
+// not even queried. Alias and color are only filled when the node is ready to answer GetInfo;
+// unreachable nodes are kept with the state "unreachable".
+func (s *NodeService) ListNodes(ctx context.Context, viewer domain.Viewer) ([]domain.NodeSummary, error) {
 	ids, err := s.repo.GetNodesIds()
 	if err != nil {
 		return nil, err
@@ -52,6 +60,9 @@ func (s *NodeService) ListNodes(ctx context.Context) ([]domain.NodeSummary, erro
 		id, err := domain.ParseNodeID(raw)
 		if err != nil {
 			log.Printf("[WARN] ignoring node %q: %v", raw, err)
+			continue
+		}
+		if !viewer.CanAccess(id) {
 			continue
 		}
 		state, err := s.inspector.GetWalletState(ctx, id)
@@ -119,8 +130,13 @@ func (s *NodeService) UnlockWallet(ctx context.Context, recipient domain.Recipie
 }
 
 // CreateWallet validates the password, checks the node has no wallet yet, creates it and returns
-// the recovery seed. On success it starts the follow, like UnlockWallet.
+// the recovery seed. On success it starts the follow, like UnlockWallet. A bootstrap node with a
+// configured seed is refused (domain.ErrWalletMustBeRestored): a random wallet would not own the
+// mining address.
 func (s *NodeService) CreateWallet(ctx context.Context, recipient domain.Recipient, id domain.NodeID, password, confirmation []byte) (domain.RecoverySeed, error) {
+	if s.bootstrap.OnlyRestores(id) {
+		return domain.RecoverySeed{}, domain.ErrWalletMustBeRestored
+	}
 	if err := domain.ValidateNewWalletPassword(password, confirmation); err != nil {
 		return domain.RecoverySeed{}, err
 	}
@@ -173,7 +189,12 @@ func (s *NodeService) GetBalance(ctx context.Context, id domain.NodeID) (domain.
 // whether the node ended up usable (Ready) or not (NotReady). It never blocks the caller: the
 // follow outlives the request that started it (context.WithoutCancel).
 func (s *NodeService) follow(ctx context.Context, recipient domain.Recipient, id domain.NodeID) {
-	followCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.followTimeout)
+	s.followWithin(ctx, s.followTimeout, recipient, id)
+}
+
+// followWithin is follow with its own timeout.
+func (s *NodeService) followWithin(ctx context.Context, timeout time.Duration, recipient domain.Recipient, id domain.NodeID) {
+	followCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	go s.runFollow(followCtx, cancel, recipient, id)
 }
 

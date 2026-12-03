@@ -1,0 +1,18 @@
+{{template "public-head" "Setup"}}
+	<main class="w-full max-w-sm bg-base-100 p-4 rounded-box shadow-md">
+		<h2 id="setup-title" class="text-xl font-semibold mb-3">First-run setup</h2>
+		<p class="text-sm text-gray-700 mb-3">Create the admin account. The setup code is printed in the api log, on the line starting with <code>SETUP REQUIRED</code>.</p>
+		{{template "public-error" .Error}}
+		<form method="post" action="/setup" aria-labelledby="setup-title" class="flex flex-col gap-2">
+			<label for="setup-code">Setup code</label>
+			<input type="text" id="setup-code" name="code" autocomplete="off" required autofocus class="border px-2 py-1 rounded">
+			<label for="setup-username">Admin username</label>
+			<input type="text" id="setup-username" name="username" autocomplete="username" required maxlength="32" class="border px-2 py-1 rounded">
+			<label for="setup-password">Password (8 to 72 bytes)</label>
+			<input type="password" id="setup-password" name="password" autocomplete="new-password" required class="border px-2 py-1 rounded">
+			<label for="setup-confirm">Confirm password</label>
+			<input type="password" id="setup-confirm" name="confirm" autocomplete="new-password" required class="border px-2 py-1 rounded">
+			<button type="submit" class="self-end border border-gray-300 p-1 rounded text-sm">Create the admin</button>
+		</form>
+	</main>
+{{template "public-foot"}}

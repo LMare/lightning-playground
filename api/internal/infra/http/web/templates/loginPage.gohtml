@@ -1,0 +1,17 @@
+{{template "public-head" "Log in"}}
+	<main class="w-full max-w-sm bg-base-100 p-4 rounded-box shadow-md">
+		<h2 id="login-title" class="text-xl font-semibold mb-3">Log in</h2>
+		{{template "public-error" .Error}}
+		<form method="post" action="/login" aria-labelledby="login-title" class="flex flex-col gap-2">
+			<label for="login-username">Username</label>
+			<input type="text" id="login-username" name="username" autocomplete="username" required autofocus class="border px-2 py-1 rounded">
+			<label for="login-password">Password</label>
+			<input type="password" id="login-password" name="password" autocomplete="current-password" required class="border px-2 py-1 rounded">
+			<button type="submit" class="self-end border border-gray-300 p-1 rounded text-sm">Log in</button>
+		</form>
+	</main>
+	<script>
+		// the page snapshots htmx keeps for the history must not outlive the session they show
+		localStorage.removeItem("htmx-history-cache");
+	</script>
+{{template "public-foot"}}

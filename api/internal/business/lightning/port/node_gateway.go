@@ -25,6 +25,10 @@ type WalletGateway interface {
 	// Create generates a seed and initialises the wallet with it and the password (no aezeed
 	// passphrase). It returns domain.ErrWalletAlreadyExists, or another error if the node is unreachable.
 	Create(ctx context.Context, id domain.NodeID, password []byte) (domain.RecoverySeed, error)
+	// Restore initialises the wallet from an existing seed (no aezeed passphrase); the node then
+	// scans the chain for its past funds, looking recoveryWindow addresses ahead. It returns
+	// domain.ErrWalletAlreadyExists, or another error if the node is unreachable or refuses the seed.
+	Restore(ctx context.Context, id domain.NodeID, password []byte, seed domain.RecoverySeed, recoveryWindow int32) error
 	// SubscribeState streams the wallet state (current one first) until ctx ends; the caller must Close it.
 	SubscribeState(ctx context.Context, id domain.NodeID) (WalletStateStream, error)
 }

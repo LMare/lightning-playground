@@ -53,7 +53,7 @@ func TestBusinessDoesNotDependOnInfrastructure(t *testing.T) {
 }
 
 func TestBusinessContextsAreIndependent(t *testing.T) {
-	for _, ctx := range []struct{ name, other string }{{"lightning", "user"}, {"user", "lightning"}} {
+	for _, ctx := range []struct{ name, other string }{{"lightning", "account"}, {"account", "lightning"}} {
 		for pkg, imports := range importsOf(t, "./../business/"+ctx.name+"/...") {
 			for _, imp := range imports {
 				assert.False(t, strings.HasPrefix(imp, internal+"/business/"+ctx.other), "%s imports %s", pkg, imp)

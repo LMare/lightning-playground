@@ -10,7 +10,6 @@ import (
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
 	peersrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/peersrpc"
-	"github.com/Lmare/lightning-playground/api/internal/business/user/domain"
 	"github.com/Lmare/lightning-playground/api/internal/testsupport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -148,19 +147,6 @@ func TestFragments_RGAA_Channels_EmptyRowHasNoHeaders(t *testing.T) {
 	assert.NotContains(t, body, "headers=")
 }
 
-// 20
-func TestFragments_RGAA_Users(t *testing.T) {
-	h := testsupport.NewTestHarness()
-	h.MockUserRepo.On("FindAll", mock.Anything).Return([]domain.UserModel{{Nom: "Doe", Prenom: "John", Age: 30}}, nil)
-
-	body := doHTMX(h, http.MethodGet, "/api/v1/users", nil).Body.String()
-
-	assertRowHeader(t, body, "table-persons-body-row-0")
-	for _, col := range []string{"nom", "prenom", "age"} {
-		assert.Contains(t, body, `headers="table-persons-body-row-0 `+col+`"`)
-	}
-}
-
 // 21
 func TestPanel_RendersSectionsAndForms(t *testing.T) {
 	h := testsupport.NewTestHarness()
@@ -278,9 +264,8 @@ func TestFragments_NodeInfoRendersTheAliasForm(t *testing.T) {
 func TestDualEndpoints_VaryOnHXRequest(t *testing.T) {
 	h := testsupport.NewTestHarness()
 	mockNodes(h, lnrpc.WalletState_SERVER_ACTIVE, "lnd-0")
-	h.MockUserRepo.On("FindAll", mock.Anything).Return([]domain.UserModel{{Nom: "Doe", Prenom: "John", Age: 30}}, nil)
 
-	for _, path := range []string{"/api/v1/lightning/nodes", "/api/v1/users"} {
+	for _, path := range []string{"/api/v1/lightning/nodes"} {
 		html := doHTMX(h, http.MethodGet, path, nil)
 		js := do(h, http.MethodGet, path, nil)
 		for name, rr := range map[string]*httptest.ResponseRecorder{"html": html, "json": js} {
@@ -297,7 +282,7 @@ func TestOps_ProbesAndMetricsOnly(t *testing.T) {
 	for _, p := range []string{"/health", "/ready", "/metrics"} {
 		assert.Equal(t, http.StatusOK, doOps(h, http.MethodGet, p).Code, p)
 	}
-	for _, p := range []string{"/node", "/api/v1/lightning/nodes", "/api/v1/users", "/api/v1/version", "/asset/js/generic.js"} {
+	for _, p := range []string{"/node", "/api/v1/lightning/nodes", "/api/v1/version", "/asset/js/generic.js"} {
 		assert.Equal(t, http.StatusNotFound, doOps(h, http.MethodGet, p).Code, "%s must not be on the ops router", p)
 	}
 }

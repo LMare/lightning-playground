@@ -12,7 +12,7 @@
 │          API (HTTP, Go) - port app 8080                 │
 │  ├─ pages, assets, fragments HTMX (http/web, ...)       │
 │  ├─ http/lightning (nodes, channels, balance, payments) │
-│  ├─ http/user (demo users)                              │
+│  ├─ http/auth (accounts, sessions, access control)      │
 │  ├─ SSE (real-time payment events)                      │
 │  ├─ client gRPC vers LND                                │
 │  └─ port ops 9090 (/health, /ready, /metrics)           │
@@ -50,12 +50,12 @@
 - Serveur d'application Go, architecture hexagonale (voir [API_ARCHITECTURE.md](API_ARCHITECTURE.md))
 - Expose une API HTTP (JSON, ou fragments HTML si la requête vient de HTMX) et un flux SSE (`/api/v1/stream-event`)
 - Port ops: `API_OPS_PORT` (9090), `/health`, `/ready`, `/metrics`, interne au cluster uniquement
-- Parle gRPC (avec macaroon + TLS, sauf pour les services `State` et `WalletUnlocker` qui n'en demandent pas) aux nœuds LND ; il n'expose pas de gRPC
-- Persiste les utilisateurs de démonstration dans PostgreSQL (migrations au démarrage)
+- Parle gRPC (avec macaroon + TLS, sauf pour les services `State` et `WalletUnlocker` qui n'en demandent pas) aux nœuds LND ; il n'expose pas de gRPC. L'admin agit avec `admin.macaroon` ; un utilisateur agit avec un macaroon réduit, baké pour lui sur son nœud, qu'il ne voit jamais
+- Persiste les comptes, les sessions, les macaroons des utilisateurs et les noms des pairs dans PostgreSQL (migrations au démarrage)
 - Les notifications SSE passent par NATS (core, `NATS_URL`) pour que plusieurs instances de l'API (2 réplicas sur Kubernetes) les reçoivent ; `/ready` dépend de la connexion à NATS (détails dans API_ARCHITECTURE.md)
 
 ### 2 bis. **PostgreSQL**
-- Table `users` (données de démo), accessible uniquement par l'API
+- Comptes, sessions, état du premier lancement, macaroons des utilisateurs et noms des pairs, accessibles uniquement par l'API
 - Kubernetes : chart Bitnami (`make deploy-postgres`) ; Docker Compose : service `postgres`
 
 ### 3. **Bitcoin Network (BTCD)**
@@ -63,12 +63,13 @@
 - Simnet: Réseau de simulation Bitcoin pour testing
 - RPC: Port 18556 (communication avec LND)
 - P2P: Port 18555 (réseau pair-à-pair)
-- Mining automatique avec adresse définie
+- Mining automatique vers la première adresse de la seed publique d'amorçage (`--miningaddr`, simnet uniquement) ; au démarrage, mine jusqu'à 1500 blocs
 
 ### 4. **Lightning Network Nodes**
 
 #### **LND-0** et **LND-1**
 - Nœuds Lightning Network Daemon
+- **LND-0** est le nœud d'amorçage (`BOOTSTRAP_NODE`) : son wallet est restauré depuis la seed publique, il reçoit donc les récompenses de minage. Il appartient à l'admin, pour toujours
 - Gestion des canaux de paiement
 - Fonctionnalités:
   - **P2P Network**: Port 9735 (connectivité réseau Lightning)
@@ -113,4 +114,5 @@ User (navigateur) → API (UI + API) → LND-0 ──(P2P)──> LND-1 → Dest
 ## Configuration réseau (Simnet)
 - **Simnet**: Réseau Bitcoin de simulation rapide
 - **Génération auto de blocs**: Mining automatique sur BTCD
+- **Seed d'amorçage publique**: `BOOTSTRAP_WALLET_SEED` (`.env`) est committée, n'importe qui peut la lire ; elle n'est valable que sur simnet. Changer la seed impose de changer l'adresse de minage en même temps (README, « Regenerate the bootstrap seed »)
 - **Pas de vraies transactions**: Données de test uniquement

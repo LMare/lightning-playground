@@ -1,9 +1,11 @@
 // Package miner mines a block on the simnet btcd node every MINER_INTERVAL and announces it on
-// NATS, so that the simnet chain keeps moving without anyone running `btcctl generate` by hand.
+// NATS, so that the simnet chain keeps moving without anyone running `btcctl generate` by hand. At
+// start it also brings a young chain up to MINER_BOOTSTRAP_HEIGHT.
 package miner
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -12,10 +14,12 @@ import (
 type Config struct {
 	// Interval between two mined blocks. 0 disables mining.
 	Interval time.Duration
-	RPCURL   string
-	RPCUser  string
-	RPCPass  string
-	RPCCert  string
+	// BootstrapHeight is the chain height mined up to at start. 0 disables the bootstrap.
+	BootstrapHeight int64
+	RPCURL          string
+	RPCUser         string
+	RPCPass         string
+	RPCCert         string
 	// NATSURL is empty when no announcement should be made (NoopAnnouncer).
 	NATSURL string
 }
@@ -44,13 +48,22 @@ func LoadConfig(getenv func(string) (string, bool)) (Config, error) {
 		return Config{}, fmt.Errorf("MINER_INTERVAL must not be negative, got %q", intervalStr)
 	}
 
+	var bootstrapHeight int64
+	if heightStr, ok := getenv("MINER_BOOTSTRAP_HEIGHT"); ok && heightStr != "" {
+		bootstrapHeight, err = strconv.ParseInt(heightStr, 10, 64)
+		if err != nil || bootstrapHeight < 0 {
+			return Config{}, fmt.Errorf("MINER_BOOTSTRAP_HEIGHT must be a number of blocks (0 disables it), got %q", heightStr)
+		}
+	}
+
 	return Config{
-		Interval: interval,
-		RPCURL:   getenvDefault(getenv, "BTCD_RPC_URL", defaultRPCURL),
-		RPCUser:  getenvDefault(getenv, "BTCD_RPC_USER", defaultRPCUser),
-		RPCPass:  getenvDefault(getenv, "BTCD_RPC_PASS", defaultRPCPass),
-		RPCCert:  getenvDefault(getenv, "BTCD_RPC_CERT", defaultRPCCert),
-		NATSURL:  getenvDefault(getenv, "NATS_URL", ""),
+		Interval:        interval,
+		BootstrapHeight: bootstrapHeight,
+		RPCURL:          getenvDefault(getenv, "BTCD_RPC_URL", defaultRPCURL),
+		RPCUser:         getenvDefault(getenv, "BTCD_RPC_USER", defaultRPCUser),
+		RPCPass:         getenvDefault(getenv, "BTCD_RPC_PASS", defaultRPCPass),
+		RPCCert:         getenvDefault(getenv, "BTCD_RPC_CERT", defaultRPCCert),
+		NATSURL:         getenvDefault(getenv, "NATS_URL", ""),
 	}, nil
 }
 

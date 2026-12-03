@@ -7,7 +7,7 @@ le métier ne connaît ni HTTP, ni gRPC, ni PostgreSQL ; ce sont les adaptateurs
 graph LR
     subgraph IN["infra/http (adaptateurs entrants)"]
         HL["lightning handlers<br/>+ DTO + templates"]
-        HU["user handlers<br/>+ DTO + templates"]
+        HA["auth<br/>session · CSRF · comptes"]
         HW["web<br/>layout · menu · pages · assets"]
         HC["common<br/>probes · version · SSE handler"]
     end
@@ -15,12 +15,12 @@ graph LR
     subgraph BIZ["business (aucune dépendance vers infra)"]
         subgraph LN["lightning"]
             LAPP["application<br/>NodeService · ChannelService"]
-            LDOM["domain<br/>NodeID · NodeInfo · PeerAddress · PaymentUpdate"]
+            LDOM["domain<br/>NodeID · Viewer · NodeInfo · PeerAddress · PaymentUpdate"]
             LPORT["port<br/>NodeInspector · WalletGateway<br/>ChannelGateway<br/>PaymentGateway · PaymentNotifier<br/>NodeRepository"]
         end
-        subgraph US["user"]
-            UAPP["application<br/>UserService"]
-            UPORT["port<br/>UserRepository"]
+        subgraph AC["account"]
+            AAPP["application<br/>SetupService · AuthService<br/>AccountService"]
+            APORT["port<br/>Account/Session/SetupRepository<br/>PasswordHasher · Clock · NodeCatalog"]
         end
     end
 
@@ -29,17 +29,20 @@ graph LR
         FS["filesystem<br/>node repository"]
         SSE["sse<br/>hub + PaymentNotifier + Bus"]
         NATSB["nats<br/>Bus (core NATS)"]
-        PG["postgres<br/>user repository"]
+        PG["postgres<br/>comptes · sessions · setup"]
+        CR["crypto<br/>bcrypt"]
     end
 
     HL --> LAPP
-    HU --> UAPP
+    HA --> AAPP
     LAPP --> LPORT
-    UAPP --> UPORT
+    AAPP --> APORT
     LPORT -. implémenté par .-> GRPC
     LPORT -. implémenté par .-> FS
     LPORT -. implémenté par .-> SSE
-    UPORT -. implémenté par .-> PG
+    APORT -. implémenté par .-> PG
+    APORT -. implémenté par .-> CR
+    APORT -. implémenté par .-> FS
     GRPC -->|gRPC + macaroon| LND["LND nodes"]
     PG --> DB[("PostgreSQL")]
     SSE --> NATSB
@@ -51,10 +54,10 @@ graph LR
 
 ## Règle de dépendance
 `business/` n'importe **jamais** `infra/`, `bootstrap/`, `testsupport/`, les types protobuf LND (`api/gRPC`) ni la config racine,
-et les deux contextes (`lightning`, `user`) ne s'importent pas entre eux.
+et les deux contextes (`lightning`, `account`) ne s'importent pas entre eux.
 Cette règle est vérifiée automatiquement par `api/internal/archtest/architecture_test.go`.
 
-Côté HTTP, les pages de navigation (accessibles depuis le menu) sont toutes dans `infra/http/web`. Les paquets `infra/http/lightning` et `infra/http/user` ne contiennent que des ressources (fragments HTMX et JSON) et n'importent pas `web` (ce n'est plus vérifié par un test automatique).
+Côté HTTP, les pages de navigation (accessibles depuis le menu) sont toutes dans `infra/http/web`. Les paquets `infra/http/lightning` et `infra/http/auth` ne contiennent que des ressources (fragments HTMX et JSON, authentification) et n'importent pas `web` (ce n'est plus vérifié par un test automatique) ; `auth` rend les pages publiques à travers son interface `Pages`, implémentée par `web`.
 
 ## Arborescence
 ```
@@ -64,14 +67,15 @@ api/
   internal/
     business/
       lightning/            domain/  port/  application/
-      user/                 domain/  port/  application/
+      account/              domain/  port/  application/
     infra/
       http/common/          helpers (réponses JSON/HTMX, Fail), probes, version, handler SSE, cookie de session (`lp_sid`), identifiant d'onglet (`X-Tab-ID`)
-      http/web/             toutes les pages : render.go (Page, ActivePage, RenderPage), pages.go (/, /hello, /person, /node, /node/panel), static.go (assets sous /asset/), templates/ (layout, menu OOB, hello, nodePage, nodePanel, personPage)
+      http/web/             toutes les pages : render.go (Page, ActivePage, RenderPage), pages.go (/, /hello, /node, /node/panel, /account, /admin/users, /setup/node), public.go (login et setup, sans htmx), static.go (assets sous /asset/), templates/
       http/lightning/       ressources uniquement : handlers, DTO, templates HTMX embarqués (balance, channels, nodes, nodeInfo, uri, paymentRequest)
-      http/user/            ressource uniquement : handlers, DTO, view model, templates (user.gohtml)
+      http/auth/            middleware RequireAuth et CSRF, cookie `lp_auth`, handlers setup, login, logout, mot de passe et comptes, template accounts.gohtml
       grpc/lnd/             Gateway (client LND), fabrique de clients gRPC, résolution des connexions
-      postgres/             connexion + repository des utilisateurs
+      postgres/             connexion + repositories des comptes, sessions et setup
+      crypto/               hachage bcrypt des mots de passe
       filesystem/           repository des nœuds (dossiers sous NODE_STORAGE)
       sse/                  hub SSE, interface Bus + LocalBus, PaymentNotifier
       nats/                 Bus sur NATS (core) : publication et abonnement `lp.notify.>`
@@ -86,27 +90,90 @@ api/
 
 | Couche | Contenu |
 |--------|---------|
-| `domain` | `NodeID` (validé : lettres, chiffres, `_`, `-`), `NodeSummary` (avec `WalletState`), `NodeInfo`, `PeerAddress` (`pubkey@host`), `Channel` (canal ouvert ou en attente : `Point`, `RemotePubKey`, `CapacitySat`, `LocalBalanceSat`, `RemoteBalanceSat`, `Status`, méthode `IsClosable`), `ChannelPoint` (`txid:index`, parsé par `ParseChannelPoint` : txid de 64 hex en minuscules, index `uint32`), `ChannelStatus` (`active`, `inactive`, `pending_open`, `closing`, `force_closing`), `PaymentUpdate`, `WalletState` (`IsReady` : `rpc_active` et `server_active`), `Balance` (`OnChainBalance` confirmé/non confirmé/verrouillé/réserve anchor, `ChannelBalance` local/distant/pending-open/unsettled ; `TotalSat` calculé dans le domaine), erreurs métier (`ErrWalletNotReady`, `ErrInvalidNodeID`, `ErrInvalidPeerAddress`, `ErrInvalidAmount`, `ErrInvalidChannelPoint`, `ErrChannelNotFound`, `ErrChannelNotClosable`, `ErrChannelPeerOffline`) |
-| `port` (sortants) | `NodeRepository`, `NodeInspector` (`GetSummary`, `GetWalletState`, `GetInfo`, `UpdateAppearance`), `WalletGateway` (`Unlock`, `Create`, `SubscribeState`, `GetBalance`), `ChannelGateway` (`AddPeer`, `OpenChannel`, `ListChannels`, `CloseChannel`), `PaymentGateway`, `PaymentProgress`, `PaymentNotifier`, `NodeNotifier` (`StateChanged`, `Ready`, `NotReady`) |
-| `application` | `NodeService` (lister, infos, URI, alias/couleur, déverrouillage et création du wallet, disponibilité du nœud, suivi de l'état après unlock/création, solde), `ChannelService` (peer, ouverture, liste et fermeture de canaux, facture, paiement) |
-| adaptateurs | `grpc/lnd.Gateway` implémente `NodeInspector` + `WalletGateway` + `ChannelGateway` + `PaymentGateway` ; `filesystem` → `NodeRepository` ; `sse.PaymentNotifier` → `PaymentNotifier` ; `sse.NodeNotifier` → `NodeNotifier` ; `http/lightning` appelle les services |
+| `domain` | `NodeID` (validé : lettres, chiffres, `_`, `-`), `NodeSummary` (avec `WalletState`), `NodeInfo`, `PeerAddress` (`pubkey@host`), `Channel` (canal ouvert ou en attente : `Point`, `RemotePubKey`, `CapacitySat`, `LocalBalanceSat`, `RemoteBalanceSat`, `Status`, méthode `IsClosable`), `ChannelPoint` (`txid:index`, parsé par `ParseChannelPoint` : txid de 64 hex en minuscules, index `uint32`), `ChannelStatus` (`active`, `inactive`, `pending_open`, `closing`, `force_closing`), `PaymentUpdate`, `WalletState` (`IsReady` : `rpc_active` et `server_active`), `Balance` (`OnChainBalance` confirmé/non confirmé/verrouillé/réserve anchor, `ChannelBalance` local/distant/pending-open/unsettled ; `TotalSat` calculé dans le domaine), erreurs métier (`ErrWalletNotReady`, `ErrInvalidNodeID`, `ErrInvalidPeerAddress`, `ErrInvalidAmount`, `ErrInvalidChannelPoint`, `ErrChannelNotFound`, `ErrChannelNotClosable`, `ErrChannelPeerOffline`, `ErrNoRecoverySeed`, `ErrWalletMustBeRestored`), `BootstrapWallet` (nœud d'amorçage et sa seed configurée), `MiningRewardsMissing` |
+| `port` (sortants) | `NodeRepository`, `NodeInspector` (`GetSummary`, `GetWalletState`, `GetInfo`, `UpdateAppearance`), `WalletGateway` (`Unlock`, `Create`, `Restore`, `SubscribeState`, `GetBalance`), `ChannelGateway` (`AddPeer`, `OpenChannel`, `ListChannels`, `CloseChannel`), `PaymentGateway`, `PaymentProgress`, `PaymentNotifier`, `NodeNotifier` (`StateChanged`, `Ready`, `NotReady`), `NodeAccessRevoker` |
+| `application` | `NodeService` (lister, infos, URI, alias/couleur, déverrouillage, création et restauration du wallet, état du nœud d'amorçage, disponibilité du nœud, suivi de l'état après unlock/création, solde), `ChannelService` (peer, ouverture, liste et fermeture de canaux, facture, paiement), `NodeAccessService` (révocation) |
+| adaptateurs | `grpc/lnd.Gateway` implémente `NodeInspector` + `WalletGateway` + `ChannelGateway` + `PaymentGateway` + `NodeAccessRevoker` (`postgres` lui fournit le `MacaroonStore`) ; `filesystem` → `NodeRepository` ; `sse.PaymentNotifier` → `PaymentNotifier` ; `sse.NodeNotifier` → `NodeNotifier` ; `http/lightning` appelle les services |
 
 Les erreurs de validation du métier sont des sentinelles (`errors.Is`) : le handler répond **400** pour elles et **500** pour les autres.
 
-## Contexte `user`
-Exemple minimal : `UserService.List` → port `UserRepository` → `infra/postgres`.
-Le JSON est produit par un DTO de `infra/http/user` (le domaine n'a pas de tags JSON).
+## Contexte `account`
+
+| Couche | Contenu |
+|--------|---------|
+| `domain` | `Account` (`Role` `admin`/`user`, `NodeID` brut, `""` = aucun), `Username` (`^[a-z0-9_-]{3,32}$`, en minuscules), `ValidateNewPassword` (8 à 72 octets, jamais tronqué), `Session` (7 jours, 12 h d'inactivité), `SetupCode` (24 h), `Principal`, erreurs métier |
+| `port` | `AccountRepository`, `SessionRepository`, `SetupRepository`, `PasswordHasher`, `Clock`, `NodeCatalog` (satisfait par le repository des nœuds, sans importer `lightning`) |
+| `application` | `SetupService` (code d'installation, création de l'admin), `AuthService` (connexion, session, déconnexion, mot de passe), `AccountService` (admin : lister, créer un utilisateur, attribuer un nœud ; le nœud de l'admin ne change jamais) |
+
+## Authentification et autorisation
+
+- Chaîne du routeur app : `WithSession(CSRF(RequireAuth(withActor(router))))`. Tout est protégé par défaut ; seuls `/login`, `/setup` et `/asset/` sont publics (`router.addPublic`). Le routeur ops n'a rien de tout cela.
+- Session : jeton aléatoire de 32 octets dans le cookie `lp_auth` (`HttpOnly`, `SameSite=Lax`, `Path=/`, sans `Max-Age`) ; Postgres ne garde que son SHA-256. `Secure` suit `COOKIE_SECURE` (`auto` : TLS ou `X-Forwarded-Proto: https` ; `true` ; `false`, valeur de compose). Le compte est relu à chaque requête, donc un changement de nœud s'applique tout de suite.
+- Sans session : page → 303 `/login` ; htmx → 401 avec `HX-Redirect: /login` ; API → 401 JSON.
+- CSRF : POST, PUT, PATCH et DELETE refusés (403) si `Origin` ne correspond pas à l'hôte ou si `Sec-Fetch-Site: cross-site`.
+- Autorisation : `/admin/users`, `/setup/node`, `/api/v1/setup/node/wallet` et `/api/v1/accounts*` sont réservés à l'admin (403). Les routes d'un nœud passent par `nodeIDFromRequest` (ou `HandleNodePanel`), qui vérifie `Viewer.CanAccess` (403) ; la liste des nœuds ne contient et n'interroge que ceux du `Viewer`.
+- Premier lancement : tant qu'aucun admin n'existe, chaque instance écrit au démarrage son code dans le log (`SETUP REQUIRED: ...`) et tout mène à `/setup` (303, `HX-Redirect`, ou 503 JSON `setup required`). Le code est lu sans tenir compte de la casse, des espaces et des tirets. La création de l'admin est atomique (ligne unique `setup_state`) : une seule instance gagne, l'autre répond 409. L'admin reçoit le nœud `BOOTSTRAP_NODE` (défaut `lnd-0`). Ensuite `/setup` répond 404.
+- Connexion, setup et déconnexion changent le cookie `lp_sid`. Les échecs de connexion sont journalisés (identifiant et adresse, jamais le mot de passe). Il n'y a pas de limitation de débit.
+- Flux SSE : `auth.Handler.EndWithSession` relit la session toutes les `SSE_SESSION_CHECK_INTERVAL` (défaut `10s`) et termine le flux dès qu'elle est révoquée ou expirée, ou si elle ne peut pas être vérifiée. La lecture (`AuthService.CheckSession`) interroge le dépôt partagé, donc une révocation faite par l'autre instance est vue, et n'écrit rien : un flux ouvert ne prolonge pas la session.
+- Changement de mot de passe : les sessions sont fermées avant l'écriture du nouveau mot de passe, puis à nouveau après.
+- Les requêtes vers LND de l'admin, et le travail sans acteur (système), utilisent `admin.macaroon` ; celles d'un utilisateur utilisent son macaroon réduit (voir « Macaroons des utilisateurs »).
+
+### Tableau des autorisations
+
+| Accès | Routes | Contrôle |
+|-------|--------|----------|
+| public | `/login` (GET, POST), `/setup` (GET, POST ; 404 une fois l'admin créé), `/asset/...` | aucune session |
+| tout compte connecté | `/`, `/hello`, `/node`, `/node/panel`, `/account`, `/api/v1/auth/logout`, `/api/v1/auth/password`, `/api/v1/lightning/nodes` (liste filtrée), `/api/v1/lightning/peer-labels` (GET), `/api/v1/stream-event`, `/api/v1/version` | session (`RequireAuth`) |
+| un nœud (`id`) | `/api/v1/lightning/{nodeInfo,uri,peer,channel,channels,channel/close,balance,invoice,payment,alias,wallet/unlock,wallet/create}` | `nodeIDFromRequest` → `Viewer.CanAccess` (403) ; l'acteur est l'admin, ou l'utilisateur qui possède ce nœud |
+| admin | `/admin/users`, `/setup/node`, `/api/v1/setup/node/wallet`, `/api/v1/accounts` (GET, POST), `/api/v1/accounts/node` (PUT), `/api/v1/lightning/peer-labels` (PUT, DELETE) | `AdminOnly` (403) |
+| ops (port 9090) | `/health`, `/ready`, `/metrics` | aucun (réseau du cluster) |
+
+Les écritures (POST, PUT, PATCH, DELETE) passent aussi par le contrôle CSRF, avant l'authentification.
+
+## Exemple de flux : connexion puis accès à un nœud
+```
+POST /login                                    (username, password dans le corps)
+  → auth.Handler.HandleLogin → AuthService.Login
+      compte inconnu ou mot de passe faux → 401 "Invalid username or password." (journalisé sans le mot de passe)
+  ← 303 / ; jeton de session dans le cookie lp_auth ; RotateSession (nouveau lp_sid)
+
+GET /api/v1/lightning/balance?id=lnd-1         (cookie lp_auth)
+  → RequireAuth : AuthService.Authenticate (session valide, compte relu depuis Postgres)
+  → withActor : UserActor(compte, nœud du compte)
+  → lightning.HandleGetBalance → nodeIDFromRequest : Viewer.CanAccess(lnd-1) faux → 403
+  → NodeService.GetBalance → grpc/lnd.Gateway.open : acteur utilisateur, nœud possédé → macaroon réduit
+      (MacaroonStore.Reserve, bake avec l'admin si absent) ; jamais admin.macaroon
+```
+
+## Macaroons des utilisateurs
+
+L'api est le seul client de LND : un utilisateur ne voit et ne télécharge jamais de macaroon. Le macaroon réduit protège contre une erreur d'autorisation de l'api (le nœud d'un autre refuse ce macaroon, et les RPC hors permissions sont refusées), pas contre une api compromise.
+
+- Acteur : dans `RequireAuth`, `bootstrap.withActor` met dans le contexte `domain.AdminActor()` ou `domain.UserActor(compte, nœud)`. Un contexte détaché (`context.WithoutCancel`, le suivi) le garde. Les routes publiques n'ont pas d'acteur : elles ne doivent joindre aucun nœud.
+- `grpc/lnd.Gateway.open` : pour un utilisateur, autre nœud ou aucun nœud → `ErrNodeForbidden` sans connexion ; sinon lecture du credential (`MacaroonStore.Reserve`), et s'il n'a pas encore de macaroon, `BakeMacaroon` avec la connexion admin puis enregistrement. La connexion porte ces octets (`NodeConnection.Macaroon`). Un échec du bake donne `ErrWalletNotReady` (400 sur `/balance`, erreur générique ailleurs) ; il n'y a **jamais** de repli sur `admin.macaroon`. `State` et `WalletUnlocker` restent sans macaroon.
+- Permissions (`grpc/lnd/user_macaroon.go`, seule liste à relire) : `read` et `write` sur `info` (`read` seul), `onchain`, `offchain`, `invoices`, `peers`, `address`. Rien sur `macaroon`, `signer` ni `uri`.
+- Stockage : table `node_credentials` (migration `0006`), un credential par compte, avec un `root_key_id` (séquence à partir de 1000, jamais réutilisé). Les 2 instances peuvent faire le bake en même temps, sous le même `root_key_id`. Un credential n'est créé, ou remplacé quand il vise un autre nœud, que tant que le compte possède le nœud (le compte est verrouillé le temps de la requête SQL) : une requête partie avant un changement de nœud ne peut rien recréer. Après le bake, le credential est relu : s'il a disparu entre-temps, la clé racine est de nouveau supprimée.
+- Révocation : après `PUT /api/v1/accounts/node`, `NodeAccessService.Revoke` supprime la ligne puis appelle `DeleteMacaroonID` sur l'ancien nœud. Un nœud injoignable est seulement journalisé (le macaroon n'a jamais quitté l'api). Si la ligne ne peut pas être supprimée, l'erreur est journalisée et l'attribution reste enregistrée.
+
+## Premier lancement : le nœud d'amorçage
+
+btcd lit son adresse de minage au démarrage. C'est la première adresse `np2wkh` d'une seed aezeed **publique, réservée à simnet**, fournie à l'api par `BOOTSTRAP_WALLET_SEED` (`.env` et compose ; Secret `api-bootstrap` sur Kubernetes). Les récompenses appartiennent donc au wallet de `BOOTSTRAP_NODE` dès qu'il est restauré depuis cette seed.
+
+- `/setup/node` affiche l'état du nœud : sans wallet, un formulaire de mot de passe (restauration) ; verrouillé, le déverrouillage ; utilisable, le solde on-chain confirmé et le lien vers `/node` (avertissement si le solde est nul au-delà de 100 blocs). La section se recharge sur `node-state-changed`.
+- `NodeService.RestoreBootstrapWallet` : `ValidateNewWalletPassword`, seed utilisable, état `non_existing`, puis `WalletGateway.Restore` (`InitWallet` avec la seed et `recovery_window` 100), puis le suivi, borné ici à 30 min car le nœud n'est utilisable qu'après le parcours de la chaîne (environ 30 s pour 1500 blocs).
+- Tant qu'une seed est configurée, même mal formée, aucun wallet aléatoire n'est créé sur ce nœud : `/api/v1/lightning/wallet/create` le refuse, et la liste et le panneau ne le proposent pas. Une seed mal formée est journalisée au démarrage (sans ses mots) et rien n'est restauré.
+- Sans seed, `/setup/node` propose la création normale et prévient que les récompenses de minage n'arriveront pas sur ce nœud.
 
 ## Routes HTTP
 L'API est le seul serveur web de l'application : il sert les pages, les assets statiques, les fragments HTMX et le JSON. Il n'y a plus de service frontend.
-Les handlers répondent en HTML (fragments HTMX) si l'en-tête `HX-Request: true` est présent, sinon en JSON (réponses avec `Vary: HX-Request`). Les pages (`/`, `/hello`, `/person`, `/node`) et `/node/panel` sont HTML uniquement.
+Les handlers répondent en HTML (fragments HTMX) si l'en-tête `HX-Request: true` est présent, sinon en JSON (réponses avec `Vary: HX-Request`). Les pages (`/`, `/hello`, `/node`, `/account`, `/admin/users`, `/setup/node`, `/login`, `/setup`) et `/node/panel` sont HTML uniquement.
 
 Règle de préfixe : une route est une « API » si elle expose des données ou une action, quel que soit le format de la réponse (JSON ou fragment HTMX). Toutes les routes API sont enregistrées sous `/api/v1` (`router.addAPI` dans `bootstrap/router.go`, `apiPrefix = "/api/v1"`), et leur label de métrique porte le même préfixe. Les pages, `/node/panel`, `/asset/` et les routes ops gardent leur chemin.
 
 ### Ports
 | Port | Variable | Contenu | Exposition |
 |------|----------|---------|------------|
-| app `8080` | `API_PORT` | pages, `/asset/`, `/node/panel`, API sous `/api/v1` (`/api/v1/lightning/*`, `/api/v1/users`, `/api/v1/stream-event`, `/api/v1/version`) | compose : `3000:8080` ; ingress `app-ingress` (service `api`, port `api`) |
+| app `8080` | `API_PORT` | pages, `/asset/`, `/node/panel`, API sous `/api/v1` (`/api/v1/lightning/*`, `/api/v1/auth/*`, `/api/v1/accounts*`, `/api/v1/setup/node/wallet`, `/api/v1/stream-event`, `/api/v1/version`) | compose : `3000:8080` ; ingress `app-ingress` (service `api`, port `api`) |
 | ops `9090` | `API_OPS_PORT` | `/health`, `/ready`, `/metrics` | interne au cluster uniquement (probes, ServiceMonitor, port `ops`) ; non publié par compose ni par l'ingress. `/ready` dépend de NATS (voir « Notifications SSE ») |
 
 Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'autre, pour que `/ready` ne réponde pas avant que l'app écoute. Les deux routeurs partagent un registre Prometheus ; seul le routeur app compte les requêtes (`http_requests_total`), donc les sondes et les scrapes ne sont pas comptés. Sur le port app, `/health`, `/ready` et `/metrics` renvoient 404.
@@ -117,22 +184,31 @@ Les deux listeners sont ouverts (`net.Listen`) avant le `Serve` de l'un ou l'aut
 | `/`, `/hello` | GET | page d'accueil (`web.HandleHome`, HTML uniquement) |
 | `/node` | GET | page des nœuds (`web.HandleNodePage`, HTML uniquement, liste chargée par `hx-get="/api/v1/lightning/nodes"`) |
 | `/node/panel?id=` | GET | fragment HTML du panneau d'un nœud (`web.HandleNodePanel`, HTML uniquement) ; une seule lecture d'état (`NodeService.GetAvailability`) ; si le nœud est `usable`, le panneau complet dont les sections se chargent ensuite, sinon un panneau bloqué (voir « Exemple de flux : déverrouillage du wallet ») ; `HX-Trigger-After-Swap: node-selected` (après le swap, pas avant : la liste des nœuds relit `#selected-node` et doit voir le nouveau panneau ; avec `HX-Trigger`, la sélection n'apparaissait qu'au clic suivant) ; id invalide → toast d'erreur, sans en-tête |
-| `/person` | GET | page des utilisateurs (`web.HandlePersonPage`, HTML uniquement) |
+| `/login` | GET, POST | publique ; connexion (`username`, `password` dans le corps) ; succès → 303 `/`, échec → 401 |
+| `/setup` | GET, POST | publique tant qu'aucun admin n'existe, 404 ensuite (`code`, `username`, `password`, `confirm`) ; succès → 303 `/setup/node` |
+| `/setup/node` | GET | admin ; état du nœud `BOOTSTRAP_NODE` uniquement (voir « Premier lancement : le nœud d'amorçage ») |
+| `/api/v1/setup/node/wallet` | POST | admin ; restaure le wallet de `BOOTSTRAP_NODE` depuis la seed configurée (`password`, `confirm` dans le corps uniquement ; tout `id` est ignoré) ; HTMX : `HX-Trigger: wallet-created` et un toast ; sinon 204 ; la seed n'est jamais renvoyée ; `Cache-Control: no-store` |
+| `/account` | GET | changement de son mot de passe |
+| `/admin/users` | GET | admin ; page des comptes (liste chargée par `hx-get="/api/v1/accounts"`) |
+| `/api/v1/auth/logout` | POST | fin de la session ; htmx : `HX-Redirect: /login`, sinon 303 |
+| `/api/v1/auth/password` | POST | `currentPassword`, `password`, `confirm` ; ferme les autres sessions du compte |
+| `/api/v1/accounts` | GET, POST | admin ; liste (JSON sans hash, ou fragment avec les formulaires) ; création (`username`, `password`, `confirm`, `nodeId`), `HX-Trigger: accounts-changed` |
+| `/api/v1/accounts/node` | PUT | admin ; `accountId`, `nodeId` (vide = retirer), `HX-Trigger: accounts-changed` |
 | `/asset/...` | GET | assets statiques embarqués (JS, CSS, images) ; pas de listing de répertoire |
-| `/api/v1/lightning/nodes` | GET | liste de tous les nœuds avec l'état de leur wallet (`walletState`, libellé `walletLabel`) ; `?selected=` (HTMX) marque la ligne sélectionnée (`aria-current`) |
+| `/api/v1/lightning/nodes` | GET | liste des nœuds accessibles au compte (tous pour l'admin) avec l'état de leur wallet (`walletState`, libellé `walletLabel`) ; `?selected=` (HTMX) marque la ligne sélectionnée (`aria-current`) |
 | `/api/v1/lightning/nodeInfo?id=` | GET | état d'un nœud |
 | `/api/v1/lightning/uri?id=` | GET | première URI publique du nœud |
 | `/api/v1/lightning/wallet/unlock` | POST | déverrouiller le wallet (`id`, `password` dans le corps uniquement) ; `HX-Trigger: wallet-unlocked` si succès |
-| `/api/v1/lightning/wallet/create` | POST | créer le wallet d'un nœud `non_existing` (`id`, `password`, `confirm` dans le corps uniquement) ; HTMX : `HX-Trigger: wallet-created` et le fragment de la seed (24 mots, affichée une fois) ; JSON : `{"mnemonic":[…]}` ; `Cache-Control: no-store` |
+| `/api/v1/lightning/wallet/create` | POST | créer le wallet d'un nœud `non_existing` (`id`, `password`, `confirm` dans le corps uniquement) ; HTMX : `HX-Trigger: wallet-created` et le fragment de la seed (24 mots, affichée une fois) ; JSON : `{"mnemonic":[…]}` ; `Cache-Control: no-store` ; refusé (400) sur `BOOTSTRAP_NODE` quand une seed est configurée |
 | `/api/v1/lightning/peer` | POST | connecter un peer (`id`, `uri`) ; HTMX : `HX-Trigger: peer-added` si succès (pas sur erreur, pas hors HTMX) |
 | `/api/v1/lightning/channel` | POST | ouvrir un canal (`id`, `pubKey`, `amount`) ; HTMX : `HX-Trigger: channel-opened` si succès (pas sur erreur, pas hors HTMX) |
 | `/api/v1/lightning/balance` | GET | solde on-chain et canaux (`id`) ; JSON ou HTMX (`balance.gohtml`) ; 400 "The wallet is not unlocked." si le wallet n'est pas prêt |
+| `/api/v1/lightning/peer-labels` | GET / PUT / DELETE | noms donnés aux pairs (table `peer_labels`, port `PeerLabelRepository`, indépendants des nœuds : pas d'`id`, aucun appel gRPC). GET : tout compte connecté ; JSON `[{pubKey,label}]` ou HTMX (`<option>` du `<datalist id="peer-options">`). PUT (`pubKey` 66 hex, `label` 1 à 64 caractères) et DELETE (`pubKey`, lu dans le corps urlencoded) : admin seulement (403 sinon) ; HTMX : `HX-Trigger: peer-labels-changed`. La liste des canaux expose `peerLabel` (`""` sans nom) ; une lecture en échec des noms n'empêche pas la liste des canaux |
 | `/api/v1/lightning/channels` | GET | lister les canaux ouverts et en attente (`id`) ; JSON ou HTMX (`channels.gohtml`) |
 | `/api/v1/lightning/channel/close` | POST | fermer un canal (`id`, `channelPoint` `txid:index`, `force` optionnel, défaut `false`) ; `HX-Trigger: channel-closed` si succès. Pré-contrôle applicatif : canal inconnu, non fermable ou pair hors ligne (fermeture coopérative) -> 400 |
 | `/api/v1/lightning/invoice` | POST | créer une facture (`id`, `memo`, `amount`) |
 | `/api/v1/lightning/payment` | POST | payer une facture (`id`, `paymentRequest`), progression via SSE vers l'onglet qui paie (`X-Tab-ID`), ou vers sa session à défaut |
 | `/api/v1/lightning/alias` | PUT | changer alias et couleur (`id`, `alias`, `color`) : un seul appel `peersrpc.Peers/UpdateNodeAnnouncement` ; renvoyer les valeurs actuelles est un succès ; `HX-Trigger: alias-updated` si succès |
-| `/api/v1/users` | GET | liste des utilisateurs (démo) |
 | `/api/v1/stream-event?tab=` | GET | flux SSE de la session (cookie `lp_sid`) et de l'onglet (`tab`) ; événements `init`, `message`, `error`, `node-state` (voir « Notifications SSE ») |
 | `/api/v1/version` | GET | version (port app) |
 | `/health`, `/ready`, `/metrics` | GET | sondes et métriques Prometheus (port ops `9090` uniquement) |
@@ -185,7 +261,7 @@ La seed n'est affichée qu'une fois, dans la réponse de cette requête : elle n
 
 En cas de succès (déverrouillage ou création), `application.NodeService` démarre un suivi asynchrone (`follow`, borné à 2 min) : il s'abonne à `lnrpc.State/SubscribeState` et publie un événement SSE `node-state` (audience `all`, donnée = l'id du nœud) à chaque changement d'état, ce qui déclenche `node-state-changed` côté client (pont dans `web/templates/layout.gohtml`) et rafraîchit la liste des nœuds et le panneau bloqué du nœud sélectionné. Une fois l'état `server_active` atteint, le suivi sonde `GetInfo` toutes les secondes jusqu'à succès (le temps que le macaroon atteigne l'api via les sidecars) puis notifie l'initiateur (`message`/✅ "prêt") ; en cas d'échec ou de timeout, l'initiateur reçoit une erreur (❌) et peut rafraîchir manuellement. La commande `lncli ... unlock` reste possible en parallèle, mais un changement d'état déclenché hors de l'application n'est pas suivi (pas d'abonnement permanent) : le bouton Rafraîchir du panneau bloqué couvre ce cas.
 
-Le panneau du nœud sélectionné (`GET /node/panel`) fait une lecture d'état (`application.NodeService.GetAvailability`) avant de choisir son contenu : `usable` affiche le panneau complet habituel, tout autre statut (`locked`, `no_wallet`, `starting`, `unreachable`) affiche un panneau bloqué (`#node-unavailable`) avec le seul appel à action pertinent (déverrouiller, créer le wallet) et un bouton Rafraîchir, sans charger les sections (solde, canaux, info, uri) ni les formulaires.
+Le panneau du nœud sélectionné (`GET /node/panel`) fait une lecture d'état (`application.NodeService.GetAvailability`) avant de choisir son contenu : `usable` affiche le panneau complet habituel, tout autre statut (`locked`, `no_wallet`, `starting`, `unreachable`) affiche un panneau bloqué (`#node-unavailable`) avec le seul appel à action pertinent (déverrouiller, créer le wallet, ou, pour le nœud d'amorçage avec une seed, un lien vers `/setup/node`) et un bouton Rafraîchir, sans charger les sections (solde, canaux, info, uri) ni les formulaires.
 
 ## Exemple de flux : fermeture d'un canal
 ```
@@ -264,7 +340,7 @@ Les notifications arrivent par `GET /api/v1/stream-event`, ouvert par l'extensio
 Un onglet n'est jamais reconnu par son seul identifiant : un client reçoit une notification `tab` seulement si son cookie de session correspond aussi. Un client sans identifiant d'onglet ne reçoit que les audiences `session` et `all`.
 
 ### Identifiants
-- **Cookie `lp_sid`** : identifie le navigateur, ce n'est pas une authentification. Il est posé par le middleware `common.WithSession` sur toutes les routes de l'application (pages, fragments, JSON, SSE, assets, 404), pas sur les routes ops. Valeur : 128 bits aléatoires en hexadécimal ; `HttpOnly`, `SameSite=Lax`, `Path=/`, sans `Expires` (durée de la session du navigateur), sans `Secure` (l'application est servie en HTTP). Un cookie absent ou invalide est remplacé.
+- **Cookie `lp_sid`** : identifie le navigateur, ce n'est pas une authentification (celle-ci est le cookie `lp_auth`). Il est posé par le middleware `common.WithSession` sur toutes les routes de l'application (pages, fragments, JSON, SSE, assets, 404), pas sur les routes ops. Valeur : 128 bits aléatoires en hexadécimal ; `HttpOnly`, `SameSite=Lax`, `Path=/`, sans `Expires` (durée de la session du navigateur), sans `Secure` (l'application est servie en HTTP). Un cookie absent ou invalide est remplacé.
 - **Identifiant d'onglet** : 128 bits aléatoires en hexadécimal, généré par `web.RenderPage` à chaque rendu complet de page. Le layout le met dans `sse-connect="/api/v1/stream-event?tab=…"` et dans `hx-headers` (`X-Tab-ID`) sur `<body>`, donc sur toutes les requêtes htmx. Une requête sans identifiant valide n'a pas d'audience `tab`. Recharger la page donne un nouvel identifiant, et le flux est rouvert avec.
 
 ### Découpage de l'historique htmx
@@ -309,6 +385,7 @@ Un client dont le tampon est plein (16 notifications en attente) ne reçoit pas 
 - Le sidecar `sidecar-btcd` lancé avec l'argument `mine` (conteneur `miner` du pod `btcd` sur Kubernetes, service `btcd-miner` avec compose) mine un bloc sur simnet toutes les `MINER_INTERVAL` (défaut `10m`, dans les deux environnements ; `0` désactive). Il appelle `generate 1` en JSON-RPC sur btcd (HTTPS, certificat `rpc.cert` partagé par le volume de btcd), puis lit la hauteur de ce hash avec `getblockheader`. Le premier bloc arrive après un intervalle complet, pas au démarrage.
 - Après chaque bloc, il publie une notification sur `lp.notify.all` (donc livrée à tous les clients connectés, sur chaque instance de l'API) : `{"audience":{"kind":"all"},"event":"message","data":"New block #<hauteur> mined. The simnet keeps ticking!","level":"info","code":"block-mined"}`. C'est un toast d'information.
 - Ce format JSON est un contrat : le sidecar le reproduit dans son propre code (`sidecar/miner/announce.go`), et le test `api/internal/infra/nats/bus_test.go` vérifie qu'il est décodé en `sse.Notification`. Un changement des tags JSON de `sse.Notification` doit être répercuté dans les deux.
+- Au démarrage, avec `MINER_BOOTSTRAP_HEIGHT` (`1500` dans les deux environnements ; non défini ou `0` désactive), le mineur attend que btcd réponde puis mine, par lots de 100 (`generate`), les blocs manquants pour atteindre cette hauteur, avant la boucle périodique. Il se base sur la hauteur de la chaîne, donc un redémarrage ne mine pas plus. Ces blocs ne sont pas annoncés. Une erreur est journalisée et la boucle périodique démarre quand même.
 - Sans `NATS_URL` (`go run`), le bloc est miné sans annonce. Les blocs minés à la main (`btcctl generate`) ne sont pas annoncés.
 - L'API n'a pas de changement pour ce mineur : c'est un second éditeur sur `lp.notify.all`.
 
@@ -319,7 +396,7 @@ Un client dont le tampon est plein (16 notifications en attente) ne reçoit pas 
 - Chaque instance reçoit toutes les notifications et filtre localement : acceptable à cette échelle.
 
 ## Base de données
-PostgreSQL, table `users` uniquement (données de démonstration). Migrations golang-migrate dans `migrations/`, exécutées au démarrage de l'API.
+PostgreSQL : `accounts` (un nœud par compte au plus), `sessions`, `setup_state` (ligne unique), `setup_codes` et `node_credentials` (macaroons des utilisateurs, supprimés avec leur compte) ; la table de démonstration `users` est supprimée par la migration `0002`. Migrations golang-migrate dans `migrations/`, exécutées au démarrage de l'API. Les tests des adaptateurs ne tournent qu'avec `TEST_POSTGRES_DSN`.
 Connexion via `POSTGRES_DSN`. Déployée par Helm (Bitnami) sur Kubernetes (`make deploy-postgres`) et par un service `postgres` dans `docker-compose.yml`.
 
 ## Tests
@@ -344,8 +421,8 @@ Pour ajouter une erreur : une ligne dans la table `lndErrorRule` de l'opération
 
 ## Limites connues
 
-Le playground tourne sur simnet et n'a pas d'authentification. Risques connus et acceptés pour les routes `POST /api/v1/lightning/wallet/unlock` et `POST /api/v1/lightning/wallet/create` :
-- **Pas d'authentification, de protection CSRF ni de limitation de débit.** C'est le cas de toutes les routes qui modifient l'état (`/api/v1/lightning/payment`, `/api/v1/lightning/channel`, ...). Une page web ouverte dans le même navigateur peut donc envoyer des tentatives de mot de passe. Les wallets sont des wallets simnet sans valeur, et le déverrouillage ne déplace aucun fonds.
+Le playground tourne sur simnet. Risques connus et acceptés, en particulier pour les routes `POST /api/v1/lightning/wallet/unlock` et `POST /api/v1/lightning/wallet/create` :
+- **Pas de limitation de débit**, y compris sur `/login` et `/setup`. Les wallets sont des wallets simnet sans valeur, et le déverrouillage ne déplace aucun fonds.
 - **Mot de passe transmis en HTTP clair** entre le navigateur et l'API. `docker-compose.yml` publie `3000:8080` (port app) sur toutes les interfaces, et l'ingress Kubernetes n'a pas de section `tls:`. Ne pas exposer l'application en dehors de la machine locale.
 - **Seed en HTTP clair** : la réponse de la création contient les 24 mots, en clair, sur le même lien que le mot de passe. Une création sur un nœud accessible par le réseau révèle donc le wallet à qui écoute ce lien.
 - **Mot de passe conservé en mémoire** sous forme de `string` Go, donc non effaçable.

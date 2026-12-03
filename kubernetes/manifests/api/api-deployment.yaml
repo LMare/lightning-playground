@@ -29,6 +29,11 @@ spec:
           env:
             - name: NATS_URL
               value: nats://nats.lightning-playground.svc.cluster.local:4222
+            - name: BOOTSTRAP_WALLET_SEED # simnet only, public (see api-bootstrap-secret.yaml)
+              valueFrom:
+                secretKeyRef:
+                  name: api-bootstrap
+                  key: BOOTSTRAP_WALLET_SEED
           ports:
             - name: api-port
               containerPort: 8080

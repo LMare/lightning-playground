@@ -2,7 +2,9 @@ package lightninghttp
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/Lmare/lightning-playground/api/internal/business/lightning/application"
@@ -19,11 +21,17 @@ type Handler struct {
 	channelService *application.ChannelService
 }
 
-// nodeIDFromRequest reads and validates the "id" parameter; it writes the error response when invalid.
-func nodeIDFromRequest(response http.ResponseWriter, request *http.Request, message string) (domain.NodeID, bool) {
+// nodeIDFromRequest reads and validates the "id" parameter, and checks that the signed-in account
+// may act on that node. It writes the error response when it returns false. Every node route goes
+// through it.
+func (h *Handler) nodeIDFromRequest(response http.ResponseWriter, request *http.Request, message string) (domain.NodeID, bool) {
 	id, err := domain.ParseNodeID(request.FormValue("id"))
 	if err != nil {
 		common.FailCheck(response, request, message, nil)
+		return "", false
+	}
+	if !common.ViewerOf(request).CanAccess(id) {
+		common.Forbidden(response, "You cannot act on this node.")
 		return "", false
 	}
 	return id, true
@@ -90,7 +98,7 @@ func (h *Handler) HandleUnlockWallet(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "Invalid request.", nil)
 		return
 	}
-	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing or invalid node id.")
 	if !ok {
 		return
 	}
@@ -130,7 +138,7 @@ func (h *Handler) HandleCreateWallet(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "Invalid request.", nil)
 		return
 	}
-	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing or invalid node id.")
 	if !ok {
 		return
 	}
@@ -149,6 +157,14 @@ func (h *Handler) HandleCreateWallet(response http.ResponseWriter, request *http
 		} else {
 			common.JSONResponse(response, walletCreatedDTO{Mnemonic: seed.Words()})
 		}
+	default:
+		failNewWallet(response, request, err)
+	}
+}
+
+// failNewWallet answers a refused creation or restore of a wallet.
+func failNewWallet(response http.ResponseWriter, request *http.Request, err error) {
+	switch {
 	case errors.Is(err, domain.ErrWalletPasswordRequired):
 		common.FailCheck(response, request, "Missing password", err)
 	case errors.Is(err, domain.ErrWalletPasswordTooShort):
@@ -157,14 +173,46 @@ func (h *Handler) HandleCreateWallet(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "The confirmation does not match the password.", err)
 	case errors.Is(err, domain.ErrWalletAlreadyExists):
 		common.FailCheck(response, request, "This node already has a wallet.", err)
+	case errors.Is(err, domain.ErrWalletMustBeRestored):
+		common.FailCheck(response, request, "The wallet of this node is restored from the configured seed, on the \"Your node\" setup page.", err)
+	case errors.Is(err, domain.ErrNoRecoverySeed):
+		common.FailCheck(response, request, "No usable recovery seed is configured (BOOTSTRAP_WALLET_SEED).", err)
 	default:
 		common.Fail(response, request, "Unable to reach the LND node.", err)
 	}
 }
 
+// HandleRestoreBootstrapWallet restores the wallet of the bootstrap node from the configured seed,
+// whatever node the request names. The route is reserved to the admin. The password and the
+// confirmation are only read from the POST body and never logged; the seed is never sent back.
+func (h *Handler) HandleRestoreBootstrapWallet(response http.ResponseWriter, request *http.Request) {
+	response.Header().Set("Cache-Control", "no-store")
+	if err := request.ParseForm(); err != nil {
+		common.FailCheck(response, request, "Invalid request.", nil)
+		return
+	}
+	recipient, ok := recipientFromRequest(response, request, "Unable to reach the LND node.")
+	if !ok {
+		return
+	}
+
+	err := h.nodeService.RestoreBootstrapWallet(request.Context(), recipient,
+		[]byte(request.PostFormValue("password")), []byte(request.PostFormValue("confirm")))
+	if err != nil {
+		failNewWallet(response, request, err)
+		return
+	}
+	if common.IsHTMX(request) {
+		response.Header().Set("HX-Trigger", "wallet-created")
+		common.HTMXMessageOk(response, "Wallet restored, the node is starting.")
+	} else {
+		common.OkNoContent(response)
+	}
+}
+
 // get the list of node
 func (h *Handler) HandleListOfNodes(response http.ResponseWriter, request *http.Request) {
-	nodes, err := h.nodeService.ListNodes(request.Context())
+	nodes, err := h.nodeService.ListNodes(request.Context(), common.ViewerOf(request))
 	if err != nil {
 		common.Fail(response, request, "Error on listing nodes", err)
 		return
@@ -173,7 +221,11 @@ func (h *Handler) HandleListOfNodes(response http.ResponseWriter, request *http.
 	dtos := toNodeSummaryDTOs(nodes)
 	if common.IsHTMX(request) {
 		// "selected" is a UI-only input: the JSON output ignores it
-		common.HTMXResponse(response, templates, "nodes.gohtml", nodesView{Selected: request.URL.Query().Get("selected"), Nodes: dtos})
+		common.HTMXResponse(response, templates, "nodes.gohtml", nodesView{
+			Selected:    request.URL.Query().Get("selected"),
+			RestoreOnly: h.nodeService.RestoresOnly().String(),
+			Nodes:       dtos,
+		})
 	} else {
 		common.JSONResponse(response, dtos)
 	}
@@ -181,7 +233,7 @@ func (h *Handler) HandleListOfNodes(response http.ResponseWriter, request *http.
 
 // get the URI of the node
 func (h *Handler) HandleShowUri(response http.ResponseWriter, request *http.Request) {
-	id, ok := nodeIDFromRequest(response, request, "Pas d'id transmis")
+	id, ok := h.nodeIDFromRequest(response, request, "Pas d'id transmis")
 	if !ok {
 		return
 	}
@@ -201,7 +253,7 @@ func (h *Handler) HandleShowUri(response http.ResponseWriter, request *http.Requ
 
 // get the info of one Node
 func (h *Handler) HandleNodeInfo(response http.ResponseWriter, request *http.Request) {
-	id, ok := nodeIDFromRequest(response, request, "Pas d'id transmis")
+	id, ok := h.nodeIDFromRequest(response, request, "Pas d'id transmis")
 	if !ok {
 		return
 	}
@@ -227,7 +279,7 @@ func (h *Handler) HandleAddPeer(response http.ResponseWriter, request *http.Requ
 		return
 	}
 
-	id, ok := nodeIDFromRequest(response, request, "Pas d'id transmis")
+	id, ok := h.nodeIDFromRequest(response, request, "Pas d'id transmis")
 	if !ok {
 		return
 	}
@@ -252,7 +304,7 @@ func (h *Handler) HandleOpenChannel(response http.ResponseWriter, request *http.
 		return
 	}
 
-	id, ok := nodeIDFromRequest(response, request, "Pas d'id transmis")
+	id, ok := h.nodeIDFromRequest(response, request, "Pas d'id transmis")
 	if !ok {
 		return
 	}
@@ -282,7 +334,7 @@ func (h *Handler) HandleCreateInvoice(response http.ResponseWriter, request *htt
 		return
 	}
 
-	id, ok := nodeIDFromRequest(response, request, "Pas d'id transmis")
+	id, ok := h.nodeIDFromRequest(response, request, "Pas d'id transmis")
 	if !ok {
 		return
 	}
@@ -312,7 +364,7 @@ func (h *Handler) HandleMakePayment(response http.ResponseWriter, request *http.
 		return
 	}
 
-	id, ok := nodeIDFromRequest(response, request, "Missing ID")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing ID")
 	if !ok {
 		return
 	}
@@ -360,7 +412,7 @@ func (h *Handler) HandleUpdateNodeAlias(response http.ResponseWriter, request *h
 		common.FailCheck(response, request, "Missing color", nil)
 		return
 	}
-	id, ok := nodeIDFromRequest(response, request, "Missing ID")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing ID")
 	if !ok {
 		return
 	}
@@ -380,7 +432,7 @@ func (h *Handler) HandleUpdateNodeAlias(response http.ResponseWriter, request *h
 
 // HandleListChannels lists the open and pending channels of a node.
 func (h *Handler) HandleListChannels(response http.ResponseWriter, request *http.Request) {
-	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing or invalid node id.")
 	if !ok {
 		return
 	}
@@ -401,7 +453,7 @@ func (h *Handler) HandleListChannels(response http.ResponseWriter, request *http
 
 // HandleGetBalance returns the on-chain and channel balances of a node.
 func (h *Handler) HandleGetBalance(response http.ResponseWriter, request *http.Request) {
-	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing or invalid node id.")
 	if !ok {
 		return
 	}
@@ -430,7 +482,7 @@ func (h *Handler) HandleCloseChannel(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "Invalid request.", nil)
 		return
 	}
-	id, ok := nodeIDFromRequest(response, request, "Missing or invalid node id.")
+	id, ok := h.nodeIDFromRequest(response, request, "Missing or invalid node id.")
 	if !ok {
 		return
 	}
@@ -463,5 +515,76 @@ func (h *Handler) HandleCloseChannel(response http.ResponseWriter, request *http
 		common.FailCheck(response, request, "The peer is offline, use force close.", err)
 	default:
 		common.Fail(response, request, "Unable to close the channel.", err)
+	}
+}
+
+// HandleListPeerLabels lists the labels of the peers, for every signed-in account. The HTML answer
+// is the options of the datalist offering the labelled peers.
+func (h *Handler) HandleListPeerLabels(response http.ResponseWriter, request *http.Request) {
+	labels, err := h.channelService.ListPeerLabels(request.Context())
+	if err != nil {
+		common.Fail(response, request, "Unable to list the peer labels.", err)
+		return
+	}
+
+	dtos := toPeerLabelDTOs(labels)
+	if common.IsHTMX(request) {
+		common.HTMXResponse(response, templates, "peerOptions.gohtml", dtos)
+	} else {
+		common.JSONResponse(response, dtos)
+	}
+}
+
+// HandleSetPeerLabel names a peer, or renames it. The route is reserved to the admin.
+func (h *Handler) HandleSetPeerLabel(response http.ResponseWriter, request *http.Request) {
+	if err := request.ParseForm(); err != nil {
+		common.FailCheck(response, request, "Invalid request.", nil)
+		return
+	}
+
+	err := h.channelService.SetPeerLabel(request.Context(), request.PostFormValue("pubKey"), request.PostFormValue("label"))
+	h.answerPeerLabelChange(response, request, err, "Peer label saved.", "Unable to save the peer label.")
+}
+
+// HandleRemovePeerLabel removes the label of a peer. The route is reserved to the admin.
+func (h *Handler) HandleRemovePeerLabel(response http.ResponseWriter, request *http.Request) {
+	// ParseForm ignores the body of a DELETE, where htmx puts the fields
+	body, err := io.ReadAll(http.MaxBytesReader(response, request.Body, maxFormBytes))
+	if err != nil {
+		common.FailCheck(response, request, "Invalid request.", nil)
+		return
+	}
+	form, err := url.ParseQuery(string(body))
+	if err != nil {
+		common.FailCheck(response, request, "Invalid request.", nil)
+		return
+	}
+	pubKey := form.Get("pubKey")
+	if pubKey == "" {
+		pubKey = request.URL.Query().Get("pubKey")
+	}
+
+	err = h.channelService.RemovePeerLabel(request.Context(), pubKey)
+	h.answerPeerLabelChange(response, request, err, "Peer label removed.", "Unable to remove the peer label.")
+}
+
+// maxFormBytes bounds the body read by the handlers parsing it themselves.
+const maxFormBytes = 4096
+
+func (h *Handler) answerPeerLabelChange(response http.ResponseWriter, request *http.Request, err error, okMessage, failMessage string) {
+	switch {
+	case err == nil:
+		if common.IsHTMX(request) {
+			response.Header().Set("HX-Trigger", "peer-labels-changed")
+			common.HTMXMessageOk(response, okMessage)
+		} else {
+			common.OkNoContent(response)
+		}
+	case errors.Is(err, domain.ErrInvalidPeerPubKey):
+		common.FailCheck(response, request, "The public key must be 66 hexadecimal characters.", err)
+	case errors.Is(err, domain.ErrInvalidPeerLabel):
+		common.FailCheck(response, request, "The label must have 1 to 64 characters, without control characters.", err)
+	default:
+		common.Fail(response, request, failMessage, err)
 	}
 }

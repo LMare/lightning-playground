@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
-	"github.com/Lmare/lightning-playground/api/internal/business/user/domain"
+	accountdomain "github.com/Lmare/lightning-playground/api/internal/business/account/domain"
 	"github.com/Lmare/lightning-playground/api/internal/testsupport"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
@@ -24,6 +24,7 @@ func doWithHeaders(h *testsupport.TestHarness, method, path string, headers map[
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	req.AddCookie(h.AdminCookie())
 	rr := httptest.NewRecorder()
 	h.Router.ServeHTTP(rr, req)
 	return rr
@@ -101,7 +102,6 @@ func TestPages_Node_FullPage(t *testing.T) {
 	assertFullPage(t, rr, "Node")
 	body := rr.Body.String()
 	assert.True(t, activeMenuLink(body, "/node"), "node menu link must be active")
-	assert.False(t, activeMenuLink(body, "/person"))
 	assert.False(t, activeMenuLink(body, "/hello"))
 	assert.Contains(t, body, `id="table-nodes-body"`)
 	assert.Contains(t, body, `hx-get="/api/v1/lightning/nodes"`)
@@ -120,7 +120,7 @@ func TestPages_Node_HTMXFragmentOnly(t *testing.T) {
 
 // 3
 func TestPages_HistoryRestoreGetsFullPage(t *testing.T) {
-	for path, title := range map[string]string{"/node": "Node", "/person": "Person", "/hello": "Hello", "/": "Hello"} {
+	for path, title := range map[string]string{"/node": "Node", "/hello": "Hello", "/": "Hello"} {
 		h := testsupport.NewTestHarness()
 		rr := doHistoryRestore(h, path)
 		assertFullPage(t, rr, title)
@@ -129,7 +129,7 @@ func TestPages_HistoryRestoreGetsFullPage(t *testing.T) {
 
 // 4
 func TestPages_VaryHeader(t *testing.T) {
-	for _, path := range []string{"/", "/hello", "/person", "/node"} {
+	for _, path := range []string{"/", "/hello", "/node"} {
 		h := testsupport.NewTestHarness()
 		for name, rr := range map[string]*httptest.ResponseRecorder{
 			"full":     doPlain(h, http.MethodGet, path, nil),
@@ -154,20 +154,6 @@ func TestPages_Hello(t *testing.T) {
 		assertFragmentOnly(t, frag, "/hello")
 		assert.Contains(t, frag.Body.String(), "HTMX Hello World")
 	}
-}
-
-// 6
-func TestPages_Person(t *testing.T) {
-	h := testsupport.NewTestHarness()
-
-	full := doPlain(h, http.MethodGet, "/person", nil)
-	assertFullPage(t, full, "Person")
-	assert.Contains(t, full.Body.String(), `hx-get="/api/v1/users"`)
-	assert.True(t, activeMenuLink(full.Body.String(), "/person"))
-
-	frag := doHTMX(h, http.MethodGet, "/person", nil)
-	assertFragmentOnly(t, frag, "/person")
-	assert.Contains(t, frag.Body.String(), `hx-get="/api/v1/users"`)
 }
 
 // 7
@@ -216,14 +202,13 @@ func TestPages_EveryLinkResolves(t *testing.T) {
 	// answers for the fragments that are crawled and for handlers that reach their repository without prior validation.
 	// The panel needs a usable node (server_active with a successful GetInfo) to render its full
 	// set of links: a blocked panel exposes none of the balance/channels/nodeInfo/uri routes.
-	h.MockUserRepo.On("FindAll", mock.Anything).Return([]domain.UserModel{}, nil).Maybe()
 	h.MockNodeRepo.On("GetNodesIds").Return([]string{"lnd-0"}, nil).Maybe()
 	h.GrpcFactory.State.On("GetState", mock.Anything, mock.Anything).Return(&lnrpc.GetStateResponse{State: lnrpc.WalletState_SERVER_ACTIVE}, nil).Maybe()
 	h.GrpcFactory.Lightning.On("GetInfo", mock.Anything, mock.Anything).Return(&lnrpc.GetInfoResponse{Alias: "alice", Color: "#ff0000"}, nil).Maybe()
 
 	type source struct{ name, body string }
 	var sources []source
-	pages := []string{"/node", "/person", "/"}
+	pages := []string{"/node", "/"}
 	for _, page := range pages {
 		sources = append(sources, source{"page " + page, doPlain(h, http.MethodGet, page, nil).Body.String()})
 	}
@@ -256,6 +241,10 @@ func TestPages_EveryLinkResolves(t *testing.T) {
 			var rr *httptest.ResponseRecorder
 			if method == http.MethodGet {
 				rr = doHTMX(h, method, path, nil)
+			} else if path == logoutPath {
+				// logging out ends the session: use a throwaway one, the crawl goes on as the admin
+				throwaway := h.LoginAs(accountdomain.RoleUser, "")
+				rr = send(h, method, path, url.Values{}, asHTMX(), withCookies(throwaway))
 			} else {
 				rr = doHTMX(h, method, path, url.Values{})
 			}
@@ -268,7 +257,7 @@ func TestPages_EveryLinkResolves(t *testing.T) {
 		"GET /node/panel", "GET /api/v1/lightning/nodes", "GET /api/v1/lightning/nodeInfo", "GET /api/v1/lightning/uri", "GET /api/v1/lightning/balance",
 		"GET /api/v1/lightning/channels", "POST /api/v1/lightning/wallet/unlock", "POST /api/v1/lightning/wallet/create", "PUT /api/v1/lightning/alias",
 		"POST /api/v1/lightning/peer", "POST /api/v1/lightning/channel", "POST /api/v1/lightning/invoice", "POST /api/v1/lightning/payment",
-		"GET /api/v1/users",
+		"GET /api/v1/lightning/peer-labels", "PUT /api/v1/lightning/peer-labels", "DELETE /api/v1/lightning/peer-labels",
 	} {
 		assert.True(t, seen[want], "the crawled screens should link %s", want)
 	}
@@ -286,6 +275,7 @@ func TestPages_EveryLinkResolves(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 			req := httptest.NewRequest(http.MethodGet, m[1], nil).WithContext(ctx)
+			req.AddCookie(h.AdminCookie())
 			rr := httptest.NewRecorder()
 			h.Router.ServeHTTP(rr, req)
 			assert.Equal(t, "text/event-stream", rr.Header().Get("Content-Type"))
@@ -335,7 +325,6 @@ func TestRouting_PagesAndLegacyPrefix(t *testing.T) {
 
 	assert.Equal(t, http.StatusNotFound, doPlain(h, http.MethodGet, "/nope", nil).Code)
 	assert.Equal(t, http.StatusMethodNotAllowed, doPlain(h, http.MethodPost, "/node", url.Values{}).Code)
-	assert.Equal(t, http.StatusMethodNotAllowed, doPlain(h, http.MethodPost, "/person", url.Values{}).Code)
 	// probes and metrics live on the ops listener only
 	for _, p := range []string{"/metrics", "/health", "/ready"} {
 		assert.Equal(t, http.StatusNotFound, doPlain(h, http.MethodGet, p, nil).Code, "%s must not be on the app router", p)
@@ -345,7 +334,6 @@ func TestRouting_PagesAndLegacyPrefix(t *testing.T) {
 // every resource route answers under /api/v1 with its own verb
 func TestRouting_APIRoutesUnderPrefix(t *testing.T) {
 	h := testsupport.NewTestHarness()
-	h.MockUserRepo.On("FindAll", mock.Anything).Return([]domain.UserModel{}, nil).Maybe()
 	h.MockNodeRepo.On("GetNodesIds").Return([]string{"lnd-0"}, nil).Maybe()
 	h.GrpcFactory.State.On("GetState", mock.Anything, mock.Anything).Return(&lnrpc.GetStateResponse{State: lnrpc.WalletState_LOCKED}, nil).Maybe()
 	h.GrpcFactory.Lightning.On("GetInfo", mock.Anything, mock.Anything).Return(&lnrpc.GetInfoResponse{Alias: "alice"}, nil).Maybe()
@@ -363,7 +351,6 @@ func TestRouting_APIRoutesUnderPrefix(t *testing.T) {
 		{http.MethodPost, "/api/v1/lightning/payment"},
 		{http.MethodPost, "/api/v1/lightning/wallet/unlock"},
 		{http.MethodPut, "/api/v1/lightning/alias"},
-		{http.MethodGet, "/api/v1/users"},
 		{http.MethodGet, "/api/v1/version"},
 	}
 	for _, r := range routes {

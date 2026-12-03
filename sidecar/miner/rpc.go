@@ -116,6 +116,28 @@ func (c *RPCClient) call(ctx context.Context, method string, params []any, out a
 	return nil
 }
 
+// BlockCount returns the height of the chain (`getblockcount`).
+func (c *RPCClient) BlockCount(ctx context.Context) (int64, error) {
+	var height int64
+	// btcd rejects a request without a params array
+	if err := c.call(ctx, "getblockcount", []any{}, &height); err != nil {
+		return 0, err
+	}
+	return height, nil
+}
+
+// GenerateBlocks mines count blocks (`generate [count]`).
+func (c *RPCClient) GenerateBlocks(ctx context.Context, count int64) error {
+	var hashes []string
+	if err := c.call(ctx, "generate", []any{count}, &hashes); err != nil {
+		return err
+	}
+	if int64(len(hashes)) != count {
+		return fmt.Errorf("btcd generate returned %d block hashes instead of %d", len(hashes), count)
+	}
+	return nil
+}
+
 // blockHeader is the subset of `getblockheader`'s verbose result the miner needs.
 type blockHeader struct {
 	Hash   string `json:"hash"`

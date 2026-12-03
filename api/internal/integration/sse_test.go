@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"strings"
@@ -38,19 +39,41 @@ type sseEvent struct{ Name, Data string }
 type sseClient struct {
 	name   string
 	events chan sseEvent
+	done   chan struct{} // closed once the stream is over
 }
 
 // newSSEServer serves the application router on a real listener, needed to read a live stream.
+// Its client is signed in as the admin.
 func newSSEServer(t *testing.T, h *testsupport.TestHarness) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(h.Router)
 	t.Cleanup(srv.Close) // runs after the cleanups that disconnect the streams
+
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	base, err := url.Parse(srv.URL)
+	require.NoError(t, err)
+	admin := h.AdminCookie()
+	jar.SetCookies(base, []*http.Cookie{{Name: admin.Name, Value: admin.Value, Path: "/"}})
+	srv.Client().Jar = jar
 	return srv
 }
 
 // openStream connects a client for (sid, tab); an empty tab omits the query parameter.
 // It returns once the init frame is received.
 func openStream(t *testing.T, srv *httptest.Server, sid, tab string) *sseClient {
+	t.Helper()
+	return connectStream(t, srv, sid, tab)
+}
+
+// openSessionStream connects a client for (sid, tab) signed in with the session cookie auth; the
+// server client must not hold a session of its own.
+func openSessionStream(t *testing.T, srv *httptest.Server, auth *http.Cookie, sid, tab string) *sseClient {
+	t.Helper()
+	return connectStream(t, srv, sid, tab, auth)
+}
+
+func connectStream(t *testing.T, srv *httptest.Server, sid, tab string, cookies ...*http.Cookie) *sseClient {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	t.Cleanup(cancel)
@@ -62,6 +85,9 @@ func openStream(t *testing.T, srv *httptest.Server, sid, tab string) *sseClient 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	require.NoError(t, err)
 	req.AddCookie(&http.Cookie{Name: sessionCookie, Value: sid})
+	for _, c := range cookies {
+		req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+	}
 
 	resp, err := srv.Client().Do(req)
 	require.NoError(t, err)
@@ -69,8 +95,11 @@ func openStream(t *testing.T, srv *httptest.Server, sid, tab string) *sseClient 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	require.Equal(t, "text/event-stream", resp.Header.Get("Content-Type"))
 
-	c := &sseClient{name: "(sid=" + sid[:4] + ", tab=" + tab + ")", events: make(chan sseEvent, 64)}
-	go readEvents(resp.Body, c.events)
+	c := &sseClient{name: "(sid=" + sid[:4] + ", tab=" + tab + ")", events: make(chan sseEvent, 64), done: make(chan struct{})}
+	go func() {
+		readEvents(resp.Body, c.events)
+		close(c.done)
+	}()
 
 	require.Equal(t, "init", c.next(t).Name, "the stream starts with the init frame")
 	return c

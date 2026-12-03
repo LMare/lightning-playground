@@ -94,7 +94,7 @@ func assertNotificationArea(t *testing.T, doc, history *html.Node) {
 func TestTab_StreamAndTabIDAreOutsideTheHtmxHistory(t *testing.T) {
 	h := testsupport.NewTestHarness()
 
-	for _, path := range []string{"/", "/hello", "/person", "/node"} {
+	for _, path := range []string{"/", "/hello", "/node"} {
 		t.Run(path, func(t *testing.T) {
 			rr := doPlain(h, http.MethodGet, path, nil)
 			require.Equal(t, http.StatusOK, rr.Code)

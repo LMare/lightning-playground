@@ -48,6 +48,7 @@
 		<div class="flex flex-wrap gap-2">
 			<button type="button" class="border border-gray-300 px-2 py-1 rounded text-sm" aria-haspopup="dialog" data-open-dialog="peer-dialog"><span aria-hidden="true">🔗</span> Connect peer</button>
 			<button type="button" class="border border-gray-300 px-2 py-1 rounded text-sm" aria-haspopup="dialog" data-open-dialog="channel-dialog"><span aria-hidden="true">+</span> New channel</button>
+			{{if .IsAdmin}}<button type="button" class="border border-gray-300 px-2 py-1 rounded text-sm" aria-haspopup="dialog" data-open-dialog="peer-label-dialog"><span aria-hidden="true">🏷️</span> Label a peer</button>{{end}}
 		</div>
 	</div>
 	<div class="overflow-x-auto">
@@ -56,7 +57,7 @@
 			<tbody
 				id="table-channels-body"
 				hx-get="/api/v1/lightning/channels?id={{.ID}}"
-				hx-trigger="load, channel-closed from:body, channel-opened from:body"
+				hx-trigger="load, channel-closed from:body, channel-opened from:body, peer-labels-changed from:body"
 				hx-target="this"
 				hx-swap="innerHTML">
 			</tbody>
@@ -139,9 +140,9 @@
 		<p class="text-sm text-gray-700 mb-2"><span aria-hidden="true">🚧</span> Soon a more friendly way to create a channel <span aria-hidden="true">🏗️</span></p>
 		<form hx-post="/api/v1/lightning/channel" hx-swap="none" hx-on="channel-opened: this.reset()" class="flex flex-col gap-1">
 			<input type="hidden" name="id" value="{{.ID}}">
-			<!-- TODO : transform with a list of pairs -->
 			<label for="pubKey" class="text-base text-gray-700">Public Key</label>
-			<input type="text" name="pubKey" id="pubKey" required class="border px-2 py-1 rounded w-full" />
+			<input type="text" name="pubKey" id="pubKey" list="peer-options" required class="border px-2 py-1 rounded w-full" />
+			<datalist id="peer-options" hx-get="/api/v1/lightning/peer-labels" hx-trigger="load, peer-labels-changed from:body" hx-target="this" hx-swap="innerHTML"></datalist>
 			<label for="amount" class="text-base text-gray-700">Amount</label>
 			<input type="number" name="amount" id="amount" min="20000" required placeholder="sats" class="border px-2 py-1 rounded w-full" />
 			<div class="modal-action">
@@ -151,6 +152,25 @@
 		</form>
 	</div>
 </dialog>
+{{if .IsAdmin}}
+<!-- Label a peer popup (admin) -->
+<dialog id="peer-label-dialog" class="modal" aria-labelledby="peer-label-dialog-title">
+	<div class="modal-box">
+		<h2 id="peer-label-dialog-title" class="text-lg font-semibold mb-2">Label a peer</h2>
+		<form hx-put="/api/v1/lightning/peer-labels" hx-swap="none" hx-on="peer-labels-changed: this.reset()" class="flex flex-col gap-1">
+			<label for="peer-label-pubkey" class="text-base text-gray-700">Public Key</label>
+			<input type="text" name="pubKey" id="peer-label-pubkey" list="peer-options" required class="border px-2 py-1 rounded w-full" />
+			<label for="peer-label-name" class="text-base text-gray-700">Label</label>
+			<input type="text" name="label" id="peer-label-name" required maxlength="64" class="border px-2 py-1 rounded w-full" />
+			<div class="modal-action">
+				<button type="button" class="border border-gray-300 p-1 rounded text-sm" onclick="this.closest('dialog').close()">Cancel</button>
+				<button type="button" class="border border-gray-300 p-1 rounded text-sm" hx-delete="/api/v1/lightning/peer-labels" hx-swap="none" aria-label="Remove the label of this public key">Remove label</button>
+				<button type="submit" class="border border-gray-300 p-1 rounded text-sm">Save</button>
+			</div>
+		</form>
+	</div>
+</dialog>
+{{end}}
 {{else}}
 <!-- Blocked panel: the node cannot be used yet. No lazy loads, no forms. -->
 <section id="node-unavailable" aria-labelledby="panel-unavailable-title" data-availability="{{.Availability}}"
@@ -160,6 +180,9 @@
 	{{if eq .Availability "locked"}}
 	<p class="text-sm text-gray-700 mb-2">This node's wallet is locked. Unlock it to see its details.</p>
 	<button type="button" class="border border-gray-300 p-1 rounded text-sm" data-unlock-id="{{.ID}}" onclick="openUnlockDialog(this.dataset.unlockId)">🔓 Unlock wallet</button>
+	{{else if and (eq .Availability "no_wallet") .RestoreOnly}}
+	<p class="text-sm text-gray-700 mb-2">This node has no wallet yet. It receives the mining rewards: its wallet is restored from the configured recovery seed.</p>
+	<a href="/setup/node" hx-get="/setup/node" hx-target="#result" hx-push-url="true" class="underline">Set up the wallet of this node</a>
 	{{else if eq .Availability "no_wallet"}}
 	<p class="text-sm text-gray-700 mb-2">This node has no wallet yet. Create one to start using it.</p>
 	<button type="button" class="border border-gray-300 p-1 rounded text-sm" data-create-wallet-id="{{.ID}}" onclick="openCreateWalletDialog(this.dataset.createWalletId)">🆕 Create wallet</button>

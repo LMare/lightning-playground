@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	authhttp "github.com/Lmare/lightning-playground/api/internal/infra/http/auth"
 	"github.com/Lmare/lightning-playground/api/internal/infra/http/common"
 	"github.com/Lmare/lightning-playground/api/internal/infra/http/web"
 	"github.com/prometheus/client_golang/prometheus"
@@ -14,6 +15,8 @@ import (
 type route struct {
 	path     string
 	handlers map[string]func(http.ResponseWriter, *http.Request)
+	// public routes need no session; every other one does (default deny)
+	public bool
 }
 
 type router struct {
@@ -63,8 +66,12 @@ type Routers struct {
 
 func InitRouters(handlers *handlers) Routers {
 	m := newMetrics()
-	// every app route gets a browser session id, not the ops ones
-	return Routers{App: common.WithSession(initAppRouter(handlers, m)), Ops: initOpsRouter(handlers, m)}
+	app := initAppRouter(handlers, m)
+	// every app route gets a browser session id, refuses cross-site writes, needs a signed-in
+	// account unless it is public, and drives the nodes on behalf of that account; the ops ones do
+	// none of this
+	protected := common.WithSession(authhttp.CSRF(handlers.auth.RequireAuth(app.isPublic, withActor(app))))
+	return Routers{App: protected, Ops: initOpsRouter(handlers, m)}
 }
 
 func initOpsRouter(handlers *handlers, m *metrics) http.Handler {
@@ -75,15 +82,31 @@ func initOpsRouter(handlers *handlers, m *metrics) http.Handler {
 	return router
 }
 
-func initAppRouter(handlers *handlers, m *metrics) http.Handler {
+func initAppRouter(handlers *handlers, m *metrics) *router {
 	router := newRouter(m, true)
+	admin := authhttp.AdminOnly
 
 	router.add("/", http.MethodGet, handlers.web.HandleHome)
 	router.add("/hello", http.MethodGet, handlers.web.HandleHome)
-	router.add("/person", http.MethodGet, handlers.web.HandlePersonPage)
 	router.add("/node", http.MethodGet, handlers.web.HandleNodePage)
 	router.add("/node/panel", http.MethodGet, handlers.web.HandleNodePanel)
-	router.addPrefix("/asset/", http.MethodGet, web.StaticHandler().ServeHTTP)
+	router.add("/account", http.MethodGet, handlers.web.HandleAccountPage)
+	router.add("/admin/users", http.MethodGet, admin(handlers.web.HandleAdminUsersPage))
+	router.add("/setup/node", http.MethodGet, admin(handlers.web.HandleSetupNodePage))
+
+	router.addPublic("/login", http.MethodGet, handlers.auth.HandleLoginPage)
+	router.addPublic("/login", http.MethodPost, handlers.auth.HandleLogin)
+	router.addPublic("/setup", http.MethodGet, handlers.auth.HandleSetupPage)
+	router.addPublic("/setup", http.MethodPost, handlers.auth.HandleSetup)
+	router.addPublicPrefix("/asset/", http.MethodGet, web.StaticHandler().ServeHTTP)
+
+	router.addAPI("/auth/logout", http.MethodPost, handlers.auth.HandleLogout)
+	router.addAPI("/auth/password", http.MethodPost, handlers.auth.HandleChangePassword)
+	router.addAPI("/accounts", http.MethodGet, admin(handlers.auth.HandleListAccounts))
+	router.addAPI("/accounts", http.MethodPost, admin(handlers.auth.HandleCreateAccount))
+	router.addAPI("/accounts/node", http.MethodPut, admin(handlers.auth.HandleAssignNode))
+
+	router.addAPI("/setup/node/wallet", http.MethodPost, admin(handlers.lightning.HandleRestoreBootstrapWallet))
 
 	router.addAPI("/lightning/alias", http.MethodPut, handlers.lightning.HandleUpdateNodeAlias)
 	router.addAPI("/lightning/channel", http.MethodPost, handlers.lightning.HandleOpenChannel)
@@ -95,13 +118,15 @@ func initAppRouter(handlers *handlers, m *metrics) http.Handler {
 	router.addAPI("/lightning/nodeInfo", http.MethodGet, handlers.lightning.HandleNodeInfo)
 	router.addAPI("/lightning/payment", http.MethodPost, handlers.lightning.HandleMakePayment)
 	router.addAPI("/lightning/peer", http.MethodPost, handlers.lightning.HandleAddPeer)
+	router.addAPI("/lightning/peer-labels", http.MethodGet, handlers.lightning.HandleListPeerLabels)
+	router.addAPI("/lightning/peer-labels", http.MethodPut, admin(handlers.lightning.HandleSetPeerLabel))
+	router.addAPI("/lightning/peer-labels", http.MethodDelete, admin(handlers.lightning.HandleRemovePeerLabel))
 	router.addAPI("/lightning/wallet/create", http.MethodPost, handlers.lightning.HandleCreateWallet)
 	router.addAPI("/lightning/wallet/unlock", http.MethodPost, handlers.lightning.HandleUnlockWallet)
 	router.addAPI("/lightning/uri", http.MethodGet, handlers.lightning.HandleShowUri)
 
-	router.addAPI("/users", http.MethodGet, handlers.user.HandleListUsers)
-
-	router.addAPI("/stream-event", http.MethodGet, handlers.streamEvent.HandleStreamEvent)
+	// the stream stays open: it ends with its session
+	router.addAPI("/stream-event", http.MethodGet, handlers.auth.EndWithSession(handlers.streamEvent.HandleStreamEvent))
 	router.addAPI("/version", http.MethodGet, handlers.version.HandleVersion)
 
 	return router
@@ -124,6 +149,39 @@ func (router *router) add(path string, verbe string, callback func(http.Response
 	} else {
 		router.routes[path].handlers[verbe] = callback
 	}
+}
+
+// addPublic registers a route reachable without a session.
+func (router *router) addPublic(path string, verbe string, callback func(http.ResponseWriter, *http.Request)) {
+	router.add(path, verbe, callback)
+	router.routes[path].public = true
+}
+
+// addPublicPrefix registers a prefix reachable without a session.
+func (router *router) addPublicPrefix(prefix string, verbe string, callback func(http.ResponseWriter, *http.Request)) {
+	router.addPrefix(prefix, verbe, callback)
+	router.prefixes[prefix].public = true
+}
+
+// match finds the route serving the path: the exact one, else the one of its longest prefix. It is
+// the only lookup: what decides whether a request is public is what serves it.
+func (router *router) match(path string) (*route, bool) {
+	if r, ok := router.routes[path]; ok {
+		return r, true
+	}
+	var longest *route
+	for prefix, r := range router.prefixes {
+		if strings.HasPrefix(path, prefix) && (longest == nil || len(prefix) > len(longest.path)) {
+			longest = r
+		}
+	}
+	return longest, longest != nil
+}
+
+// isPublic tells whether the request is served by a public route. An unknown path is not.
+func (router *router) isPublic(req *http.Request) bool {
+	r, ok := router.match(req.URL.Path)
+	return ok && r.public
 }
 
 // addPrefix registers a handler for every path under prefix; the metrics label is the prefix.
@@ -158,26 +216,20 @@ func (router *router) handleMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (router *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	if r, ok := router.routes[req.URL.Path]; ok {
-		if handler, ok := r.handlers[req.Method]; ok {
-			fmt.Println("ServeHTTP:", req.Method, req.URL.Path)
-			handler(w, req)
-			return
-		}
-		router.count(req.URL.Path, req.Method)
+	r, ok := router.match(req.URL.Path)
+	if !ok {
+		http.NotFound(w, req)
+		return
+	}
+	handler, ok := r.handlers[req.Method]
+	if !ok {
+		router.count(r.path, req.Method)
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	for prefix, r := range router.prefixes {
-		if strings.HasPrefix(req.URL.Path, prefix) {
-			if handler, ok := r.handlers[req.Method]; ok {
-				handler(w, req)
-				return
-			}
-			router.count(prefix, req.Method)
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
+	// the files served under a prefix are not logged
+	if _, exact := router.routes[req.URL.Path]; exact {
+		fmt.Println("ServeHTTP:", req.Method, req.URL.Path)
 	}
-	http.NotFound(w, req)
+	handler(w, req)
 }

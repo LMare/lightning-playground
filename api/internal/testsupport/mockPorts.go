@@ -86,6 +86,10 @@ func (m *MockWalletGateway) Create(ctx context.Context, id domain.NodeID, passwo
 	return seed, args.Error(1)
 }
 
+func (m *MockWalletGateway) Restore(ctx context.Context, id domain.NodeID, password []byte, seed domain.RecoverySeed, recoveryWindow int32) error {
+	return m.Called(ctx, id, password, seed, recoveryWindow).Error(0)
+}
+
 func (m *MockWalletGateway) SubscribeState(ctx context.Context, id domain.NodeID) (port.WalletStateStream, error) {
 	args := m.Called(ctx, id)
 	stream, _ := args.Get(0).(port.WalletStateStream)

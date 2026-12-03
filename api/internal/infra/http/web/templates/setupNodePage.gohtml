@@ -1,0 +1,83 @@
+<div class="mx-auto my-6 flex w-full max-w-lg flex-col gap-4">
+
+	<!-- Replaced as a whole when the node changes state; #wallet-seed stays outside of it -->
+	<section id="setup-node-state" aria-labelledby="setup-node-title" class="bg-base-100 p-4 rounded-box shadow-md">
+		<h2 id="setup-node-title" class="text-xl font-semibold mb-3"><span aria-hidden="true">⚡️</span> Your node {{.NodeID}}</h2>
+
+		{{if not .NodeID}}
+		<p class="text-sm text-gray-700" role="alert">BOOTSTRAP_NODE is not a valid node id.</p>
+		{{else if eq .Availability "usable"}}
+		<p class="text-base text-gray-700 mb-2">The node {{.NodeID}} is ready.</p>
+		{{if .BalanceKnown}}
+		<p class="text-base text-gray-700 mb-2">Confirmed on-chain balance: <span class="font-bold font-mono" {{satAttr "data-onchain-confirmed" .ConfirmedSat}}>{{.ConfirmedSat}}</span> sat</p>
+		{{else}}
+		<p class="text-sm text-gray-700 mb-2">The on-chain balance could not be read.</p>
+		{{end}}
+		{{if .RewardsMissing}}
+		<p class="alert alert-warning text-sm mb-2" role="alert" data-warning="no-mining-rewards">
+			<span aria-hidden="true">⚠️</span> The mining rewards are not reaching {{.NodeID}}: check that MINING_ADDR (the mining
+			address of btcd) matches BOOTSTRAP_WALLET_SEED.
+		</p>
+		{{end}}
+		<div class="flex flex-wrap items-center gap-3">
+			<button type="button" class="border border-gray-300 p-1 rounded text-sm" hx-get="/setup/node" hx-select="#setup-node-state" hx-target="#setup-node-state" hx-swap="outerHTML">↻ Refresh</button>
+			<a href="/node" class="underline">Done, go to the Lightning nodes</a>
+		</div>
+		{{else}}
+		{{if eq .Availability "no_wallet"}}
+		{{if .SeedUsable}}
+		<p class="text-sm text-gray-700 mb-2">Choose the wallet password of your node. Its wallet is restored from the configured recovery seed, so that the mining rewards are yours.</p>
+		<form method="post" hx-post="/api/v1/setup/node/wallet" hx-swap="none" hx-on="htmx:afterRequest: this.reset()" class="flex flex-col gap-1">
+			<label for="setup-wallet-password" class="text-base text-gray-700">Wallet password</label>
+			<input type="password" name="password" id="setup-wallet-password" autocomplete="new-password" minlength="8" required class="border px-2 py-1 rounded w-full" />
+			<label for="setup-wallet-confirm" class="text-base text-gray-700">Confirm password</label>
+			<input type="password" name="confirm" id="setup-wallet-confirm" autocomplete="new-password" minlength="8" required class="border px-2 py-1 rounded w-full" />
+			<div class="text-center">
+				<button type="submit" class="mt-2 border border-gray-300 p-1 rounded text-sm">Create the wallet</button>
+			</div>
+		</form>
+		{{else if .SeedConfigured}}
+		<p class="alert alert-error text-sm mb-2" role="alert">The configured recovery seed is not usable. Set BOOTSTRAP_WALLET_SEED to its 24 words and restart the api.</p>
+		{{else}}
+		<p class="alert alert-warning text-sm mb-2" role="alert" data-warning="no-mining-seed">
+			<span aria-hidden="true">⚠️</span> No recovery seed is configured (BOOTSTRAP_WALLET_SEED): the new wallet gets a random seed
+			and the mining rewards will not reach this node.
+		</p>
+		<form method="post" hx-post="/api/v1/lightning/wallet/create" hx-target="#wallet-seed" hx-swap="innerHTML" hx-on="htmx:afterRequest: this.reset()" class="flex flex-col gap-1">
+			<input type="hidden" name="id" value="{{.NodeID}}">
+			<label for="setup-wallet-password" class="text-base text-gray-700">Wallet password</label>
+			<input type="password" name="password" id="setup-wallet-password" autocomplete="new-password" minlength="8" required class="border px-2 py-1 rounded w-full" />
+			<label for="setup-wallet-confirm" class="text-base text-gray-700">Confirm password</label>
+			<input type="password" name="confirm" id="setup-wallet-confirm" autocomplete="new-password" minlength="8" required class="border px-2 py-1 rounded w-full" />
+			<div class="text-center">
+				<button type="submit" class="mt-2 border border-gray-300 p-1 rounded text-sm">Create the wallet</button>
+			</div>
+		</form>
+		{{end}}
+		{{else if eq .Availability "locked"}}
+		<p class="text-sm text-gray-700 mb-2">The wallet of your node is locked. Unlock it with its password.</p>
+		<form method="post" hx-post="/api/v1/lightning/wallet/unlock" hx-swap="none" hx-on="htmx:afterRequest: this.reset()" class="flex flex-col gap-1">
+			<input type="hidden" name="id" value="{{.NodeID}}">
+			<label for="setup-unlock-password" class="text-base text-gray-700">Wallet password</label>
+			<input type="password" name="password" id="setup-unlock-password" autocomplete="current-password" required class="border px-2 py-1 rounded w-full" />
+			<div class="text-center">
+				<button type="submit" class="mt-2 border border-gray-300 p-1 rounded text-sm">Unlock</button>
+			</div>
+		</form>
+		{{else if eq .Availability "starting"}}
+		<p class="text-sm text-gray-700 mb-2">Your node is starting. After a restore it first scans the chain for its funds, which can take a few minutes. This page follows it.</p>
+		{{else}}
+		<p class="text-sm text-gray-700 mb-2">Your node could not be reached.</p>
+		{{end}}
+		<!-- Follows the node. An empty element, so that the forms inherit none of these attributes -->
+		<div hidden hx-get="/setup/node" hx-trigger="node-state-changed from:body, wallet-created from:body, wallet-unlocked from:body"
+			hx-select="#setup-node-state" hx-target="#setup-node-state" hx-swap="outerHTML"></div>
+		<div class="mt-2">
+			<button type="button" class="border border-gray-300 p-1 rounded text-sm" hx-get="/setup/node" hx-select="#setup-node-state" hx-target="#setup-node-state" hx-swap="outerHTML">↻ Refresh</button>
+		</div>
+		{{end}}
+	</section>
+
+	<!-- Where the recovery seed dialog of a created wallet is inserted once -->
+	<div id="wallet-seed"></div>
+</div>

@@ -47,18 +47,25 @@ func WithSession(next http.Handler) http.Handler {
 		if cookie, err := r.Cookie(sessionCookie); err == nil && IsAudienceID(cookie.Value) {
 			id = cookie.Value
 		} else {
-			id = NewAudienceID()
-			// no Expires nor MaxAge: it lasts as long as the browser session
-			http.SetCookie(w, &http.Cookie{
-				Name:     sessionCookie,
-				Value:    id,
-				Path:     "/",
-				HttpOnly: true,
-				SameSite: http.SameSiteLaxMode,
-			})
+			id = RotateSession(w)
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionIDKey{}, id)))
 	})
+}
+
+// RotateSession gives the browser a new session id and returns it. Called when someone signs in or
+// out, so that the next user of the browser gets none of the earlier notifications.
+func RotateSession(w http.ResponseWriter) string {
+	id := NewAudienceID()
+	// no Expires nor MaxAge: it lasts as long as the browser session
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookie,
+		Value:    id,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+	return id
 }
 
 // SessionID returns the browser session id set by WithSession, or "" outside of it.

@@ -39,7 +39,7 @@ TODO :
 Be able to do a little web application to interract with and a lightning serveur running on simnet
 
 ## Disclaimer
-This is an educational playground for the simnet test network. It is not for real funds: do not run it on mainnet or with bitcoin of value (this is a recommendation, not a license restriction: the MIT License governs use). It has no authentication, no CSRF protection, no rate limiting and no security review. The software is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)).
+This is an educational playground for the simnet test network. It is not for real funds: do not run it on mainnet or with bitcoin of value (this is a recommendation, not a license restriction: the MIT License governs use). It has a basic authentication (accounts, sessions, same-origin check on writes), but no rate limiting and no security review. The software is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)).
 
 ## Checking the prerequis
 ```bash
@@ -101,42 +101,46 @@ Grafana (Kubernetes) :
 | Password | `kubectl get secret -n monitoring monitoring-grafana -o jsonpath="{.data.admin-password}" \| base64 --decode` |
 
 
+### Accounts
+Every page needs an account. A fresh install has none: the first visit shows the `/setup` page, which creates the admin account. It asks for a setup code printed in the api log (valid 24h; restart the api to get a new one):
+```bash
+# Docker compose
+docker compose logs api | grep "SETUP REQUIRED"
+# Kubernetes (each api pod logs its own code, any of them works)
+kubectl logs -n lightning-playground -l app=api -c api --tail=-1 | grep "SETUP REQUIRED"
+```
+The admin sees and drives every node, and is assigned `BOOTSTRAP_NODE` (default `lnd-0`), for good: this assignment cannot be changed. In the "Users" page the admin creates the other accounts and assigns them a node: a user only sees and drives that node. Everyone changes their own password from the menu entry with their username.
+
+The session cookie is marked `Secure` according to `COOKIE_SECURE`: `auto` (default, when the request came over HTTPS), `true` or `false` (set by docker compose).
+
+**Upgrading from a version without accounts:** the demo `users` table, the "Persons" page and `/api/v1/users` were removed, and every `/api/v1` call now needs a session cookie.
+
 ### First launch
-To use the lnd fonctionalities, you will need at least 2 lnd nodes with a wallet. A node without a wallet is shown as "No wallet" in the node list: click its 🆕 button to create one from the app. The app shows the 24-word seed once, in a dialog: write it down, it is not stored anywhere and cannot be shown again. Alternatively, create the wallet with `lncli` :
-```bash
-# Docker compose
-docker exec -it lightning-playground-lnd1-1 lncli --network=simnet create
-docker exec -it lightning-playground-lnd2-1 lncli --network=simnet create
-# Kubernetes
-kubectl exec -it lnd-0 -n lightning-playground -- lncli --network=simnet create
-kubectl exec -it lnd-1 -n lightning-playground -- lncli --network=simnet create
-kubectl exec -it lnd-2 -n lightning-playground -- lncli --network=simnet create
-```
+A fresh install needs no wallet or mining command:
 
-To mine with one of these address do :
+1. Deploy (see [Lauch the app](#lauch-the-app)). At start, the miner mines the chain up to 1500 blocks (`MINER_BOOTSTRAP_HEIGHT`), which activates taproot.
+2. Read the setup code in the api log:
 ```bash
 # Docker compose
-docker exec -it lightning-playground-lnd1-1 lncli --network=simnet newaddress np2wkh
+docker compose logs api | grep "SETUP REQUIRED"
 # Kubernetes
-kubectl exec -it lnd-0 -n lightning-playground -- lncli --network=simnet newaddress np2wkh
+kubectl logs -n lightning-playground -l app=api -c api --tail=-1 | grep "SETUP REQUIRED"
 ```
-Copy the address then replace the value of `miningaddr` in the service `btcd` of `docker-compose.yml` or `kubernetes/manifests/btcd/btcd-statefulset.yaml`.
-And reload the containers
-```bash
-# Docker compose
-docker compose up -d
-# Kubernetes
-kubectl apply -f btcd-statefulset.yaml -n lightning-playground
-kubectl delete pod btcd-0 -n lightning-playground
-```
+3. Open `/setup`, enter the code and choose the admin username and password.
+4. On the next page ("Your node", `/setup/node`), choose the wallet password of `lnd-0`, the node of the admin. Its wallet is restored from the bootstrap seed, so it owns the mining rewards. The node then scans the chain before it becomes usable (about half a minute for 1500 blocks, longer on an older chain). The page then shows its balance.
 
-Mine enough block to activate taproot
-```bash
-# Docker compose
-docker exec -it lightning-playground-btcd-1 btcctl --simnet generate 1500
-# Kubernetes
-kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 1500
-```
+You will need at least 2 nodes with a wallet to open channels and pay invoices. For the other nodes, a node without a wallet is shown as "No wallet" in the node list: click its 🆕 button to create one from the app. The app shows the 24-word seed once, in a dialog: write it down, it is not stored anywhere and cannot be shown again.
+
+#### The bootstrap seed is public (simnet only)
+`BOOTSTRAP_WALLET_SEED` is committed in this repository (`.env` and `kubernetes/manifests/api/api-bootstrap-secret.yaml`): **anyone can read it and spend what its wallet holds**. It is acceptable on simnet only, where the coins are worthless. Never use it, or this setup, with another network.
+
+btcd mines to the first `np2wkh` address of this seed (`--miningaddr` in `docker-compose.yml`, `MINING_ADDR` in `kubernetes/manifests/btcd/btcd-statefulset.yaml`). The seed and the address only work together: see [Regenerate the bootstrap seed](#regenerate-the-bootstrap-seed) to use your own. While a seed is configured, the app never creates a random wallet on `BOOTSTRAP_NODE`. With an empty `BOOTSTRAP_WALLET_SEED`, `lnd-0` gets a normal new wallet and the mining rewards do not reach it.
+
+#### Upgrading a deployment that already has wallets
+The mining address changed, and an existing `lnd-0` wallet does not come from the bootstrap seed: after this upgrade, new blocks no longer pay it. Choose one, **before** `make deploy` or `docker compose up`:
+- keep your wallets: set the mining address back to your own (`--miningaddr` / `MINING_ADDR`) and empty `BOOTSTRAP_WALLET_SEED` (in `.env`, and in `api-bootstrap-secret.yaml` on Kubernetes);
+- or start from a fresh environment, which **destroys the wallets, channels and chain**: `docker compose down -v` (Docker compose), or `make delete-cluster` then `make all` (Kubernetes).
+
 
 ### Unlock the wallet
 The wallet can be unlocked from the app: click the 🔓 button of a locked node in the node list and enter the password. The node list and the node panel then refresh by themselves; a node that is not usable (locked, without wallet, starting, unreachable) shows a panel with the action to take and a Refresh button. The `lncli` procedure below still works, but the app does not notice a change made outside it: use Refresh.
@@ -144,8 +148,8 @@ The wallet can be unlocked from the app: click the 🔓 button of a locked node 
 After each up of the lnd containers, the wallet must be unlock
 ```bash
 # Docker compose
-docker exec -it lightning-playground-lnd1-1 lncli --network=simnet unlock
-docker exec -it lightning-playground-lnd2-1 lncli --network=simnet unlock
+docker exec -it lightning-playground-lnd-0-1 lncli --network=simnet unlock
+docker exec -it lightning-playground-lnd-1-1 lncli --network=simnet unlock
 # Kubernetes
 kubectl exec -it lnd-0 -n lightning-playground -- lncli --network=simnet unlock
 kubectl exec -it lnd-1 -n lightning-playground -- lncli --network=simnet unlock
@@ -164,6 +168,8 @@ kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 1
 ```
 A block mined by hand is not announced.
 
+At start, the miner also mines the blocks missing to reach `MINER_BOOTSTRAP_HEIGHT` (`1500` in both environments; unset or `0` disables it). It goes by the height of the chain, so a restart never mines more. These blocks are not announced.
+
 
 ## Stop the app
 ```bash
@@ -179,7 +185,7 @@ docker stop lightning-playground-control-plane
 
 
 Steps :
- 1. Connect a peer with the URI of another node: "Connect peer" button next to the channel list.
+ 1. Connect a peer with the URI of another node: "Connect peer" button next to the channel list. The admin can give a name to a peer ("Label a peer" button): the name is shown in the channel list instead of the shortened key, and suggested in the peer fields.
  2. Create channels with a peer: "New channel" button next to the channel list.
     After creating the channel to pass it in `active` state, generate some blocs with :
 ```bash
@@ -206,6 +212,35 @@ kubectl exec -it btcd-0 -n lightning-playground -- btcctl --simnet generate 6
 ```bash
 kubectl scale statefulset lnd --replicas=5
 ```
+
+## Regenerate the bootstrap seed
+To replace the public seed of the repository with your own (still simnet only), generate a seed and its first address with a throwaway btcd and LND, on an isolated Docker network, from the repository root:
+```bash
+( set -a; . ./.env; set +a
+  docker network create --internal lp-seed
+  docker run -d --name lp-seed-btcd --network lp-seed --network-alias btcd --hostname btcd -v lp-seed-btcd:/root/.btcd \
+    btcsuite/btcd:$BTCD_VERSION --simnet --rpcuser=user --rpcpass=pass --rpclisten=0.0.0.0:18556
+  until docker exec lp-seed-btcd test -s /root/.btcd/rpc.cert; do sleep 1; done
+  docker run -d --name lp-seed-lnd --network lp-seed -v lp-seed-btcd:/root/.btcd:ro \
+    lightninglabs/lnd:$LND_TAG --bitcoin.active --bitcoin.simnet --bitcoin.node=btcd \
+    --btcd.rpchost=btcd:18556 --btcd.rpcuser=user --btcd.rpcpass=pass )
+# answer: any wallet password (twice), "n" (new seed), no cipher seed passphrase (press Enter). Note the 24 words.
+docker exec -it lp-seed-lnd lncli --network=simnet create
+# repeat until the node answers, and note the address
+docker exec lp-seed-lnd lncli --network=simnet newaddress np2wkh
+# remove everything
+docker rm -f -v lp-seed-lnd lp-seed-btcd && docker volume rm lp-seed-btcd && docker network rm lp-seed
+```
+Then change the four values together:
+
+| Value | File |
+|---|---|
+| the 24 words (`BOOTSTRAP_WALLET_SEED`) | `.env` |
+| the 24 words (`BOOTSTRAP_WALLET_SEED`) | `kubernetes/manifests/api/api-bootstrap-secret.yaml` |
+| the address (`--miningaddr`) | `docker-compose.yml` |
+| the address (`MINING_ADDR`) | `kubernetes/manifests/btcd/btcd-statefulset.yaml` |
+
+Start from a fresh environment afterwards (the wallet of `lnd-0` and the rewards already mined belong to the former seed). If the two do not match, the `/setup/node` page warns that the mining rewards are not reaching the node.
 
 ## Note :
 The app runs the official [`lightninglabs/lnd`](https://hub.docker.com/r/lightninglabs/lnd) image (v0.21.8-beta, tag `LND_TAG` in `.env` and image of `kubernetes/manifests/lnd/lnd-statefulset.yaml`).

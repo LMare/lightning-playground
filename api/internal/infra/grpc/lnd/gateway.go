@@ -3,9 +3,12 @@ package lnd
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"unicode"
 
 	lnrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc"
 	peersrpc "github.com/Lmare/lightning-playground/api/gRPC/github.com/lightningnetwork/lnd/lnrpc/peersrpc"
@@ -18,11 +21,20 @@ import (
 )
 
 // Gateway is the outbound adapter talking to LND nodes over gRPC.
-// It implements the NodeInspector, WalletGateway, ChannelGateway and PaymentGateway ports.
+// It implements the NodeInspector, WalletGateway, ChannelGateway, PaymentGateway and
+// NodeAccessRevoker ports.
+//
+// The macaroon it authenticates with depends on the actor of the context: the admin one for the
+// admin actor or without actor (system work), else the one baked for the user.
 type Gateway struct {
 	factory  GrpcClientFactory
 	resolver ConnectionResolver
+	// macaroons keeps those of the users; without it, they are refused.
+	macaroons MacaroonStore
 }
+
+// GatewayOption configures optional behaviour of the Gateway.
+type GatewayOption func(*Gateway)
 
 var (
 	_ port.NodeInspector  = (*Gateway)(nil)
@@ -31,16 +43,25 @@ var (
 	_ port.WalletGateway  = (*Gateway)(nil)
 )
 
-func NewGateway(factory GrpcClientFactory, resolver ConnectionResolver) *Gateway {
-	return &Gateway{factory: factory, resolver: resolver}
+func NewGateway(factory GrpcClientFactory, resolver ConnectionResolver, options ...GatewayOption) *Gateway {
+	g := &Gateway{factory: factory, resolver: resolver}
+	for _, option := range options {
+		option(g)
+	}
+	return g
 }
 
-func (g *Gateway) open(id domain.NodeID) (GrpcClient, error) {
-	client, err := g.factory.NewClient(g.resolver.Resolve(id))
-	if err != nil {
-		return nil, exception.NewError(fmt.Sprintf("Unable to open dial with Node[%s]", id), err)
+// open opens an authenticated connection to the node, with the macaroon of the actor of ctx.
+func (g *Gateway) open(ctx context.Context, id domain.NodeID) (GrpcClient, error) {
+	conn := g.resolver.Resolve(id)
+	if actor, ok := domain.ActorFrom(ctx); ok && !actor.IsAdmin() {
+		macaroon, err := g.userMacaroon(ctx, actor, id)
+		if err != nil {
+			return nil, err
+		}
+		conn.MacaroonPath, conn.Macaroon = "", macaroon
 	}
-	return client, nil
+	return g.dial(id, conn)
 }
 
 // openUnauthenticated opens a connection without a macaroon: LND serves State and WalletUnlocker
@@ -48,6 +69,10 @@ func (g *Gateway) open(id domain.NodeID) (GrpcClient, error) {
 func (g *Gateway) openUnauthenticated(id domain.NodeID) (GrpcClient, error) {
 	conn := g.resolver.Resolve(id)
 	conn.MacaroonPath = ""
+	return g.dial(id, conn)
+}
+
+func (g *Gateway) dial(id domain.NodeID, conn NodeConnection) (GrpcClient, error) {
 	client, err := g.factory.NewClient(conn)
 	if err != nil {
 		return nil, exception.NewError(fmt.Sprintf("Unable to open dial with Node[%s]", id), err)
@@ -125,7 +150,7 @@ func (g *Gateway) GetInfo(ctx context.Context, id domain.NodeID) (domain.NodeInf
 }
 
 func (g *Gateway) getInfo(ctx context.Context, id domain.NodeID) (*lnrpc.GetInfoResponse, error) {
-	client, err := g.open(id)
+	client, err := g.open(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +166,7 @@ func (g *Gateway) getInfo(ctx context.Context, id domain.NodeID) (*lnrpc.GetInfo
 // UpdateAppearance changes the alias and the color in a single node announcement update.
 // Sending the current values again is a success.
 func (g *Gateway) UpdateAppearance(ctx context.Context, id domain.NodeID, alias, color string) error {
-	client, err := g.open(id)
+	client, err := g.open(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -206,6 +231,56 @@ func (g *Gateway) Create(ctx context.Context, id domain.NodeID, password []byte)
 		return domain.RecoverySeed{}, toInitWalletError(id, err)
 	}
 	return seed, nil
+}
+
+// Restore initialises the wallet from the given seed, with no aezeed passphrase, and asks LND to
+// scan the chain for its past funds. As in Create, the admin macaroon of the response is
+// discarded. Words and password never go into an error or a log.
+func (g *Gateway) Restore(ctx context.Context, id domain.NodeID, password []byte, seed domain.RecoverySeed, recoveryWindow int32) error {
+	client, err := g.openUnauthenticated(id)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+
+	words := seed.Words()
+	_, err = client.GetWalletUnlockerClient().InitWallet(ctx, &lnrpc.InitWalletRequest{
+		WalletPassword:     password,
+		CipherSeedMnemonic: words,
+		RecoveryWindow:     recoveryWindow,
+		StatelessInit:      false,
+	})
+	if err == nil {
+		return nil
+	}
+	// recognised before withholding: "wallet" and "exist" can be words of a seed
+	if mapped := toInitWalletError(id, err); errors.Is(mapped, domain.ErrWalletAlreadyExists) {
+		return mapped
+	}
+	return toInitWalletError(id, withoutSeedWords(err, words))
+}
+
+// withoutSeedWords replaces an LND error quoting a word of the seed, which LND does for a word it
+// does not know. Both are cut the same way, so that a badly written word ("word," or "\"word") is
+// recognised too.
+func withoutSeedWords(err error, words []string) error {
+	var secrets []string
+	for _, word := range words {
+		secrets = append(secrets, tokens(word)...)
+	}
+	for _, token := range tokens(status.Convert(err).Message()) {
+		if slices.ContainsFunc(secrets, func(secret string) bool { return strings.EqualFold(secret, token) }) {
+			return status.Error(status.Code(err), "LND error withheld: it may quote the recovery seed")
+		}
+	}
+	return err
+}
+
+// tokens cuts a text into its runs of letters and digits.
+func tokens(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
 }
 
 // toInitWalletError maps the LND error text to the domain sentinel.
@@ -274,7 +349,7 @@ func toUnlockError(id domain.NodeID, err error) error {
 // ---------------- ChannelGateway ----------------
 
 func (g *Gateway) AddPeer(ctx context.Context, id domain.NodeID, peer domain.PeerAddress) error {
-	client, err := g.open(id)
+	client, err := g.open(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -300,7 +375,7 @@ var connectPeerErrorRules = []lndErrorRule{
 }
 
 func (g *Gateway) OpenChannel(ctx context.Context, id domain.NodeID, peerPubKeyHex string, amountSat int64) error {
-	client, err := g.open(id)
+	client, err := g.open(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -334,7 +409,7 @@ var openChannelErrorRules = []lndErrorRule{
 }
 
 func (g *Gateway) ListChannels(ctx context.Context, id domain.NodeID) ([]domain.Channel, error) {
-	client, err := g.open(id)
+	client, err := g.open(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +470,7 @@ func (g *Gateway) ListChannels(ctx context.Context, id domain.NodeID) ([]domain.
 // CloseChannel requests the close and returns the closing txid from the first update of the stream.
 // LND goes on with the close after the stream is cancelled.
 func (g *Gateway) CloseChannel(ctx context.Context, id domain.NodeID, point domain.ChannelPoint, force bool) (string, error) {
-	client, err := g.open(id)
+	client, err := g.open(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -443,7 +518,7 @@ func txidToString(raw []byte) string {
 const invoiceExpirySeconds = int64(300)
 
 func (g *Gateway) CreateInvoice(ctx context.Context, id domain.NodeID, memo string, amountSat int64) (string, error) {
-	client, err := g.open(id)
+	client, err := g.open(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -457,7 +532,7 @@ func (g *Gateway) CreateInvoice(ctx context.Context, id domain.NodeID, memo stri
 }
 
 func (g *Gateway) PayInvoice(ctx context.Context, id domain.NodeID, paymentRequest string) (port.PaymentProgress, error) {
-	client, err := g.open(id)
+	client, err := g.open(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -562,7 +637,7 @@ func toPaymentStatus(s lnrpc.Payment_PaymentStatus) domain.PaymentStatus {
 
 // GetBalance reads the on-chain (WalletBalance) and channel (ChannelBalance) balances of a node.
 func (g *Gateway) GetBalance(ctx context.Context, id domain.NodeID) (domain.Balance, error) {
-	client, err := g.open(id)
+	client, err := g.open(ctx, id)
 	if err != nil {
 		return domain.Balance{}, err
 	}

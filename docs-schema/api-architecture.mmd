@@ -1,7 +1,7 @@
 graph LR
     subgraph IN["infra/http (adaptateurs entrants)"]
         HL["lightning handlers<br/>+ DTO + templates"]
-        HU["user handlers<br/>+ DTO + templates"]
+        HA["auth<br/>session · CSRF · comptes"]
         HW["web<br/>pages · layout · menu · assets"]
         HC["common<br/>probes · version · SSE handler"]
     end
@@ -9,12 +9,12 @@ graph LR
     subgraph BIZ["business (aucune dépendance vers infra)"]
         subgraph LN["lightning"]
             LAPP["application<br/>NodeService · ChannelService"]
-            LDOM["domain<br/>NodeID · NodeInfo · PeerAddress · PaymentUpdate"]
+            LDOM["domain<br/>NodeID · Viewer · NodeInfo · PeerAddress · PaymentUpdate"]
             LPORT["port<br/>NodeInspector · WalletGateway<br/>ChannelGateway<br/>PaymentGateway · PaymentNotifier<br/>NodeRepository"]
         end
-        subgraph US["user"]
-            UAPP["application<br/>UserService"]
-            UPORT["port<br/>UserRepository"]
+        subgraph AC["account"]
+            AAPP["application<br/>SetupService · AuthService<br/>AccountService"]
+            APORT["port<br/>Account/Session/SetupRepository<br/>PasswordHasher · Clock · NodeCatalog"]
         end
     end
 
@@ -23,17 +23,20 @@ graph LR
         FS["filesystem<br/>node repository"]
         SSE["sse<br/>hub + PaymentNotifier + Bus"]
         NATSB["nats<br/>Bus (core NATS)"]
-        PG["postgres<br/>user repository"]
+        PG["postgres<br/>comptes · sessions · setup"]
+        CR["crypto<br/>bcrypt"]
     end
 
     HL --> LAPP
-    HU --> UAPP
+    HA --> AAPP
     LAPP --> LPORT
-    UAPP --> UPORT
+    AAPP --> APORT
     LPORT -. implémenté par .-> GRPC
     LPORT -. implémenté par .-> FS
     LPORT -. implémenté par .-> SSE
-    UPORT -. implémenté par .-> PG
+    APORT -. implémenté par .-> PG
+    APORT -. implémenté par .-> CR
+    APORT -. implémenté par .-> FS
     GRPC -->|gRPC + macaroon| LND["LND nodes"]
     PG --> DB[("PostgreSQL")]
     SSE --> NATSB
