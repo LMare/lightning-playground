@@ -282,12 +282,13 @@ func nodeRoutes(id string) []appRoute {
 }
 
 // protectedPages are the navigable pages that need a session.
-var protectedPages = []string{"/", "/hello", "/node", "/node/panel?id=lnd-0", accountPath, adminUsersPath, setupNodePath}
+var protectedPages = []string{"/", "/hello", "/node", "/node/panel?id=lnd-0", "/graph", accountPath, adminUsersPath, setupNodePath}
 
 // apiRoutes is every API route of the authorization table.
 func apiRoutes() []appRoute {
 	routes := []appRoute{
 		{http.MethodGet, "/api/v1/lightning/nodes", nil},
+		{http.MethodGet, "/api/v1/lightning/graph", nil},
 		{http.MethodGet, "/api/v1/version", nil},
 		{http.MethodGet, streamPath, nil},
 		{http.MethodPost, logoutPath, url.Values{}},
