@@ -41,6 +41,8 @@ type TestHarness struct {
 	SetupRepo    *FakeSetupRepository
 	Macaroons    *FakeMacaroonStore
 	PeerLabels   *FakePeerLabelRepository
+	TokenRepo    *FakeTokenRepo
+	Mailer       *FakeMailer
 	Clock        *FakeClock // used by every account service
 	// Provisioner is the platform adding nodes; nil with WithFixedNodeProvisioner.
 	Provisioner *FakeNodeProvisioner
@@ -94,6 +96,7 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		BootstrapNode: "lnd-0",
 		CookieSecure:  "auto",
 		MaxLndNodes:   8,
+		AppBaseURL:    "http://app.test",
 	}
 	settings := &harnessSettings{cfg: cfg}
 	for _, option := range options {
@@ -107,6 +110,8 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 	setupRepo := NewFakeSetupRepository(accountRepo)
 	macaroons := NewFakeMacaroonStore(accountRepo)
 	peerLabels := NewFakePeerLabelRepository()
+	tokenRepo := NewFakeTokenRepo()
+	mailer := NewFakeMailer()
 
 	// mock factories
 	grpcClientFactoryMock := NewGrpcClientFactoryMock()
@@ -122,6 +127,7 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		Macaroon: macaroons,
 
 		PeerLabel: peerLabels,
+		Token:     tokenRepo,
 	}
 
 	var provisioner *FakeNodeProvisioner
@@ -136,6 +142,7 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		PasswordHasher:    hasher,
 		Clock:             clock,
 		NodeProvisioner:   nodeProvisioner,
+		Mailer:            mailer,
 	}
 
 	hub := sse.NewHub()
@@ -156,6 +163,8 @@ func NewTestHarnessFresh(options ...HarnessOption) *TestHarness {
 		SetupRepo:     setupRepo,
 		Macaroons:     macaroons,
 		PeerLabels:    peerLabels,
+		TokenRepo:     tokenRepo,
+		Mailer:        mailer,
 		Clock:         clock,
 		Provisioner:   provisioner,
 		bootstrapNode: cfg.BootstrapNode,

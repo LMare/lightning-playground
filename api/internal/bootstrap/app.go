@@ -39,6 +39,8 @@ type Repositories struct {
 	Macaroon lnd.MacaroonStore
 	// PeerLabel keeps the names the admin gave to the peers.
 	PeerLabel port.PeerLabelRepository
+	// Token keeps the one-time tokens of the invitations and the password resets.
+	Token accountport.TokenRepository
 }
 
 // Factories groups technical factories and tools (e.g. LND gRPC).
@@ -48,6 +50,8 @@ type Factories struct {
 	Clock             accountport.Clock
 	// NodeProvisioner adds nodes to the platform.
 	NodeProvisioner accountport.NodeProvisioner
+	// Mailer sends the mails; nil when mail is disabled.
+	Mailer accountport.Mailer
 }
 
 type services struct {
@@ -100,6 +104,7 @@ func InitRepositories(db *sql.DB, conf *config.Config) *Repositories {
 		Macaroon: postgres.NewPostgresMacaroonStore(db),
 
 		PeerLabel: postgres.NewPostgresPeerLabelRepository(db),
+		Token:     postgres.NewPostgresTokenRepository(db),
 	}
 }
 

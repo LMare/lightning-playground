@@ -40,7 +40,9 @@ type Account struct {
 	Role     Role
 	// NodeID is the node assigned to the account, "" for none. It is the raw id: this context
 	// does not depend on the lightning one.
-	NodeID       string
+	NodeID string
+	// Email is the address of the account, "" for none.
+	Email        Email
 	PasswordHash []byte
 	CreatedAt    time.Time
 }

@@ -37,6 +37,10 @@ func (r *FakeAccountRepository) nodeTaken(nodeID, exceptID string) bool {
 	return nodeID != "" && r.indexOf(func(a domain.Account) bool { return a.NodeID == nodeID && a.ID != exceptID }) >= 0
 }
 
+func (r *FakeAccountRepository) emailTaken(email domain.Email, exceptID string) bool {
+	return email != "" && r.indexOf(func(a domain.Account) bool { return a.Email == email && a.ID != exceptID }) >= 0
+}
+
 func (r *FakeAccountRepository) Create(_ context.Context, account domain.Account) (domain.Account, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -45,6 +49,9 @@ func (r *FakeAccountRepository) Create(_ context.Context, account domain.Account
 	}
 	if r.nodeTaken(account.NodeID, "") {
 		return domain.Account{}, domain.ErrNodeAlreadyAssigned
+	}
+	if r.emailTaken(account.Email, "") {
+		return domain.Account{}, domain.ErrEmailTaken
 	}
 	if account.ID == "" {
 		r.created++
@@ -66,6 +73,23 @@ func (r *FakeAccountRepository) find(match func(domain.Account) bool) (domain.Ac
 
 func (r *FakeAccountRepository) FindByUsername(_ context.Context, username domain.Username) (domain.Account, error) {
 	return r.find(func(a domain.Account) bool { return a.Username == username })
+}
+
+func (r *FakeAccountRepository) FindByEmail(_ context.Context, email domain.Email) (domain.Account, error) {
+	if email == "" {
+		return domain.Account{}, domain.ErrAccountNotFound
+	}
+	return r.find(func(a domain.Account) bool { return a.Email == email })
+}
+
+func (r *FakeAccountRepository) UpdateEmail(_ context.Context, accountID string, email domain.Email) error {
+	return r.update(accountID, func(a *domain.Account) error {
+		if r.emailTaken(email, accountID) {
+			return domain.ErrEmailTaken
+		}
+		a.Email = email
+		return nil
+	})
 }
 
 func (r *FakeAccountRepository) FindByID(_ context.Context, id string) (domain.Account, error) {
