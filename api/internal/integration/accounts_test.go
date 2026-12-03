@@ -514,6 +514,7 @@ func TestSecrets_NeverEchoedNorLogged(t *testing.T) {
 	)
 	h := testsupport.NewTestHarnessFresh()
 	knownNodes(h, "lnd-0", "lnd-1")
+	h.GrpcFactory.Err = assert.AnError
 
 	var responses []*httptest.ResponseRecorder
 	var code string
